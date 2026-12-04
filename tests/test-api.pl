@@ -71,7 +71,10 @@ BEGIN {
     $INC{'PVE/Exception.pm'} = 1;
     package PVE::Tools;
     sub run_command {
-        my ($argv) = @_;
+        my ($argv, %options) = @_;
+        if ($argv->[0] eq '/usr/bin/systemctl') { $options{outfunc}->('failed'); return; }
+        if ($argv->[0] eq '/usr/bin/dpkg-query') { $options{outfunc}->('9.3.1'); return; }
+        if (@$argv == 3 && $argv->[2] eq '--dry-run') { $options{outfunc}->('{"status":"repair-needed"}'); return; }
         die "tainted subprocess argument\n" if grep { Scalar::Util::tainted($_) } @$argv;
         if ($argv->[1] eq '--validate-png') {
             $main::DECODE_CALLS++;
@@ -148,7 +151,10 @@ sub canonical_snapshot {
     return join('', map { sha256_hex(read_bytes($_)) } ("$root/etc/config.json", "$root/assets/SLS_Proxmox.png", "$root/assets/SLS_Proxmox_Favicon.png"));
 }
 
-is(current()->{version}, '0.1-beta', 'beta version');
+my $health = call_api('health');
+is($health->{watcher}, 'failed', 'health exposes the current watcher failure independently of the last automatic attempt');
+is($health->{appearance}, 'repair-needed', 'health reports drift independently of watcher state');
+is(current()->{version}, '0.2-beta', 'beta version');
 is(current()->{config}->{schema_version}, 2, 'schema two');
 ok(current()->{config}->{update_safe}, 'update-safe defaults true');
 ok(current()->{font_selection}, 'font selection capability advertised');
@@ -509,4 +515,12 @@ my $authenticated = SLL::Makeover::Bootstrap::protected_page($server, $good_requ
 is($authenticated->code, 303, 'valid native ticket redirects');
 is($authenticated->header('Location'), '/?sll-customs=1', 'authenticated redirect opens settings through SPA');
 like($authenticated->header('Cache-Control'), qr/no-store/, 'authenticated redirect is not cached');
+my $portable = call_api('appearance_package', {id=>'current'});
+is($portable->{format}, 'proxmox-makeover-appearance/1', 'export format');
+is_deeply([sort keys %$portable], [qw(artwork config format)], 'export contains only appearance data');
+my $history = call_api('history');
+ok(@$history, 'restorable history is available');
+my $old_package = call_api('appearance_package', {id=>$history->[0]});
+ok($old_package->{artwork}->{logo} && $old_package->{config}->{fonts}, 'history includes artwork and normalized settings');
+like(error_from(sub { call_api('appearance_package',{id=>'../outside'}) }), qr/invalid appearance backup/, 'history identifier validated');
 done_testing();

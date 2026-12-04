@@ -52,7 +52,7 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
         getPrimaryCount: async () => (await core.call({ op: 'list', user })).credentials.length,
         passkeys: async ({ endpoint, method, headers, payload }) => {
             calls.push({ endpoint, method, hasPassword: Boolean(payload.password), keys: Object.keys(payload).sort() });
-            if (endpoint === '/status') return { data: { version: '0.1-beta', primary_passkeys: true, secondary_removal: true, supported: backendAvailable,
+            if (endpoint === '/status') return { data: { version: '0.1-beta', primary_passkeys: true, secondary_removal: true, key_inventory: true, supported: backendAvailable,
                 reason: backendAvailable ? undefined : 'The backend is not active.', rp } };
             const token = headers.csrfpreventiontoken;
             if (endpoint === '/login-begin') {
@@ -77,7 +77,8 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
                 return { data: await core.call({ op: 'register_begin', user, description: payload.description }) };
             }
             if (endpoint === '/register-finish') return { data: await core.call({ op: 'register_finish', user, ceremony: payload.ceremony, response: JSON.parse(payload.response) }) };
-            if (endpoint.startsWith('/credentials/') && method === 'DELETE') return { data: await core.call({ op: 'delete', user, id: endpoint.split('/').pop() }) };
+            if (endpoint === '/rename-login-key' && method === 'POST') return {data:await core.call({op:'rename',user,id:payload.id,description:payload.description})};
+            if (endpoint === '/remove-login-key' && method === 'POST' && payload.password === 'fixture-password') return { data: await core.call({ op: 'delete', user, id: payload.id }) };
             return { status: 404, data: null };
         },
         nativeTicket: async ({ body }) => {
@@ -139,6 +140,13 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
         assert.equal(credentials.credentials[0].isResidentCredential, true);
         assert.equal(fixture.tfaWrites.length, 0, 'Primary enrollment never writes native TFA entries');
         assert.equal(fixture.writes.length, 0, 'Primary enrollment never applies appearance');
+        await page.getByText('Virtual primary passkey', {exact:true}).click();
+        await page.getByRole('button',{name:'Rename',exact:true}).click();
+        const rename = page.locator('.x-message-box:visible');
+        await rename.locator('input:visible').fill('Renamed virtual device');
+        await rename.getByRole('button',{name:'OK',exact:true}).click();
+        await page.getByText('Renamed virtual device',{exact:true}).waitFor();
+        assert.equal((await core.call({op:'list',user})).credentials[0].description,'Renamed virtual device');
         await page.screenshot({ path: path.join(root, 'evidence/login-passkeys-manager.png') });
         // Primary login uses the resident credential, with a deliberately stale native CSRF global.
         await page.goto(origin + '/login', { waitUntil: 'networkidle' });
@@ -214,7 +222,7 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
         await page.waitForFunction(() => Ext.ComponentQuery.query('window[sllLoginPasskeysWindow=true]').length === 1);
         assert.equal(await page.locator('.sll-makeover-window').count(), 0);
         await page.waitForFunction(() => Ext.ComponentQuery.query('#login-passkeys-grid')[0]?.getStore().getCount() === 1);
-        const primaryDeletes = () => calls.filter(call => call.method === 'DELETE').length;
+        const primaryDeletes = () => calls.filter(call => call.endpoint === '/remove-login-key').length;
         const toggle = page.getByRole('switch', { name: 'Use passkeys for 2FA', exact: true });
         await page.waitForFunction(()=>Ext.ComponentQuery.query('window[sllLoginPasskeysWindow=true]')[0].down('#security-mode-toggle').disabled===false);
         assert.equal(await toggle.isChecked(),false,'The native disabled key leaves login-alternative mode active');
@@ -230,7 +238,7 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
         await page.setViewportSize({width:1440,height:1000});
         await page.getByRole('button', { name: 'Remove login passkey', exact: true }).click();
         await page.getByText('Remove login passkey?', { exact: true }).waitFor();
-        assert.match(await page.locator('.x-message-box:visible').innerText(), /Virtual primary passkey/);
+        assert.match(await page.locator('.x-message-box:visible').innerText(), /Renamed virtual device/);
         await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Cancel');
         await page.keyboard.press('Enter');
         await page.waitForFunction(() => !Ext.ComponentQuery.query('#sll-remove-login-passkey').length);
@@ -272,6 +280,7 @@ const nativeData = () => ({ username: user, ticket: 'PVE:preview@pam:fixture-pas
         await page.evaluate(() => { SLLMakeoverLoginPasskeys.openManager(); });
         await page.waitForFunction(() => Ext.ComponentQuery.query('window[sllLoginPasskeysWindow=true]')[0].down('#login-passkeys-grid').getStore().getCount() === 1);
         await page.getByRole('button', { name: 'Remove login passkey', exact: true }).click();
+        await page.getByLabel('Current password', {exact:true}).fill('fixture-password');
         await page.getByRole('button', { name: 'Remove', exact: true }).click();
         await page.waitForFunction(() => Ext.ComponentQuery.query('#login-passkeys-grid')[0]?.getStore().getCount() === 0);
         assert.equal((await core.call({ op: 'list', user })).credentials.length, 0);

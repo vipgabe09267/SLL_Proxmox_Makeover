@@ -30,6 +30,13 @@ jobs:
           test -f "docs/RELEASE-NOTES-$version.md"
           python3 tools/build-release.py
           (cd dist && sha256sum --check SHA256SUMS)
+      - name: Verify maintainer signature on the qualified archive
+        run: |
+          set -euo pipefail
+          version=$(cat VERSION)
+          sed -n '/^-----BEGIN PUBLIC KEY-----$/,/^-----END PUBLIC KEY-----$/p' bootstrap.sh > "$RUNNER_TEMP/release.pub"
+          base64 -d "qualification/$version.sig" > dist/SHA256SUMS.sig
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/release.pub" -rawin -in dist/SHA256SUMS -sigfile dist/SHA256SUMS.sig
       - name: Publish beta
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,6 +45,6 @@ jobs:
           set -euo pipefail
           version=$(cat VERSION)
           gh release create "$RELEASE_TAG" \
-            "dist/proxmox-makeover-$version.tar.gz" dist/SHA256SUMS \
+            "dist/proxmox-makeover-$version.tar.gz" dist/SHA256SUMS dist/SHA256SUMS.sig \
             --verify-tag --prerelease --title "Proxmox Makeover $RELEASE_TAG" \
             --notes-file "docs/RELEASE-NOTES-$version.md"

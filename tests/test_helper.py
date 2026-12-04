@@ -72,6 +72,26 @@ class HelperTests(unittest.TestCase):
         config.update(updates)
         path.write_text(json.dumps(config))
 
+    def test_inline_vendor_head_is_rejected_before_any_write(self):
+        target = self.root / helper.TEMPLATE.lstrip('/')
+        inline = '<head><script src="/pve2/js/pvemanagerlib.js"></script></head>'
+        target.write_text(inline)
+        self.run_helper(expected=1)
+        self.assertEqual(target.read_text(), inline)
+        self.assertFalse((self.root / 'var/lib/sls-proxmox-branding/manifest.json').exists())
+
+    def test_follow_preserves_vendor_browser_color_and_theme_selection(self):
+        target = self.root / helper.TEMPLATE.lstrip('/')
+        original = target.read_text().replace('</head>', '<meta name="theme-color" content="#fafafa">\n</head>')
+        target.write_text(original)
+        (self.root / helper.WIDGETS.lstrip('/') / 'themes/theme-proxmox-dark.css').unlink()
+        for mode in ('follow', 'native'):
+            self.config(appearance_mode=mode)
+            self.run_helper()
+            self.assertEqual(target.read_text().count('name="theme-color"'), 1)
+            self.assertNotIn('id="sls-base-theme"', target.read_text())
+            self.assertEqual(helper.strip_block(target.read_text()), original)
+
     def test_current_layout_and_native_js_preserved(self):
         native_js = self.root / (helper.MANAGER + '/js/pvemanagerlib.js').lstrip('/')
         before = native_js.read_bytes()

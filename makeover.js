@@ -50,7 +50,7 @@
         const lum = hex => rgb(hex).reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0);
         const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
         return contrast(foreground, background) >= 4.5 ? foreground :
-            (contrast('#111512', background) >= contrast('#ffffff', background) ? '#111512' : '#ffffff');
+            (contrast('#000000', background) >= contrast('#ffffff', background) ? '#000000' : '#ffffff');
     }
     function paletteVariables(colors) {
         const c = { ...defaults, ...colors };
@@ -265,6 +265,9 @@
                 const caps = Ext.state.Manager.get('GuiCap');
                 me.canModify = typeof state.can_modify === 'boolean' ? state.can_modify : Boolean(caps?.dc?.['Sys.Modify']);
                 me.ready = true; me.buildControls();
+                window.SLLMakeoverLoginPasskeys?.previewAvailable?.().then(available => {
+                    if (!me.destroyed) { me.passkeyAvailable = available; me.renderPreviews(); }
+                }).catch(() => {});
             }).catch(error => { Ext.Msg.alert('Unable to open Makeover', error); me.forceClose = true; me.close(); });
         },
         field: function (name, label, maxLength, extra = {}) {
@@ -315,7 +318,13 @@
                 items: [
                     { xtype: 'fieldset', title: 'Brand', layout: 'anchor', defaults: { anchor: '100%' }, items: [
                         me.field('company_name', 'Company name', 80),
-                        me.field('website_url', 'Company website', 512, { validator: value => /^https:\/\/[^\s]+$/i.test(value) || 'Use a complete HTTPS address.' }),
+                        ...(me.currentState.appearance_tools ? [{ xtype: 'combobox', fieldLabel: 'Appearance', name: 'appearance_mode',
+                            editable: false, queryMode: 'local', forceSelection: true, readOnly: !me.canModify,
+                            store: [['native','Keep current Proxmox appearance'],['follow','Branding with native Proxmox theme'],['branded','Southland Labs palette']],
+                            value: me.draft.appearance_mode, listeners: { change: (_field, value) => me.changeValue('appearance_mode', value) } },
+                            { xtype: 'fieldset', title: 'Advanced branding', collapsible: true, collapsed: true, layout: 'anchor', defaults: {anchor:'100%'},
+                              items: [me.field('project_name', 'Project name', 80), me.field('product_label', 'Product label', 80)] }] : []),
+                        me.field('website_url', 'Company website', 512, { allowBlank: Boolean(me.currentState.appearance_tools), validator: value => (me.currentState.appearance_tools && !value) || /^https:\/\/[^\s]+$/i.test(value) || 'Use a complete HTTPS address.' }),
                     ] },
                     { xtype: 'fieldset', title: 'Artwork', layout: 'anchor', defaults: { anchor: '100%' }, items: [
                         ...['logo', 'favicon'].map(kind => ({ xtype: 'filefield', itemId: kind + 'File', name: kind,
@@ -370,6 +379,7 @@
                             for (const [name, value] of Object.entries(defaults)) appearance.getForm().findField('color_' + name).setValue(value);
                         } },
                     ] },
+                    ...(me.currentState.appearance_tools && me.canModify ? [me.portableControls()] : []),
                     { xtype: 'checkbox', name: 'show_storage_panel', boxLabel: 'Show disks and storage on node Summary', checked: me.draft.show_storage_panel,
                         disabled: !me.canModify, listeners: { change: (field, value) => me.changeValue('show_storage_panel', value) } },
                 ],
@@ -397,8 +407,10 @@
             if (!security) security = me.panel('Security keys', [{ xtype: 'component', html: 'Native security-key tools are not available in this frontend build.' },
                 { xtype: 'button', text: 'Open native TFA settings', margin: '10 0 0 0', handler: () => me.openNativeTFA() }]);
             const updates = Ext.create('Ext.form.Panel', {
-                title: 'Updates', itemId: 'updatesTab', border: false, bodyPadding: 12, scrollable: 'y',
+                title: 'Updates', listeners: {activate: panel => me.loadHealth(panel)}, itemId: 'updatesTab', border: false, bodyPadding: 12, scrollable: 'y',
                 items: [
+                    ...(me.currentState.appearance_tools ? [{xtype: 'component', itemId: 'healthInfo', ariaRole: 'status', padding: '0 0 8 0'},
+                        {xtype: 'button', text: 'Check health', handler: button => me.loadHealth(button.up('form'))}] : []),
                     { xtype: 'checkbox', name: 'update_safe', boxLabel: 'Reapply appearance after Proxmox updates',
                         checked: me.draft.update_safe !== false, disabled: !me.canModify || me.legacy,
                         listeners: { change: (field, value) => { if (!me.legacy) me.changeValue('update_safe', value); } } },
@@ -435,6 +447,93 @@
                 }
             }
             me.draft[name] = value; me.renderPreviews(); me.updateActions();
+        },
+        loadHealth: async function (panel) {
+            const info = panel.down('#healthInfo');
+            if (!info) return;
+            info.update('Checking installed appearance…');
+            try {
+                const health = await request('GET', '/health');
+                if (info.destroyed) return;
+                const last = health.last;
+                info.update('PVE ' + html(health.pve) + ' · Makeover ' + html(health.version) +
+                    '<br>Installed appearance: ' + html(health.appearance) + ' · Protection ' + (this.original.update_safe ? 'on' : 'off') +
+                    ' · File watcher: ' + html(health.watcher || 'unknown') + '<br>Last automatic check: ' + (last ? html(new Date(last.timestamp * 1000).toLocaleString()) +
+                    ' (' + (last.success ? html(last.outcome || 'completed') : 'failed') + ')' : 'none recorded'));
+            } catch (error) { if (!info.destroyed) info.update('Health check failed: ' + error); }
+        },
+        portableControls: function () {
+            const me = this;
+            const history = Ext.create('Ext.form.field.ComboBox', {fieldLabel: 'Saved appearance', editable: false,
+                emptyText: 'Choose a snapshot', forceSelection: true, queryMode: 'local', valueField:'id', displayField:'id',
+                store: {fields:['id'], data:[]}});
+            const action = async (operation) => {
+                if (me.busy || me.destroyed) return;
+                me.busy = true; me.setLoading('Loading appearance…'); me.updateActions();
+                try { await operation(); }
+                catch (error) { if (!me.destroyed) Ext.Msg.alert('Appearance', html(error.message || error)); }
+                finally { if (!me.destroyed) { me.busy = false; me.setLoading(false); me.updateActions(); } }
+            };
+            return {xtype:'fieldset', title:'Import, export and history', collapsible:true, collapsed:true,
+                layout:'anchor', defaults:{anchor:'100%'}, listeners:{expand:() => action(async () => {
+                    const ids = await request('GET','/history');
+                    if (!history.destroyed) history.getStore().loadData(ids.map(id => ({id})));
+                })}, items:[
+                    {xtype:'button', text:'Export saved appearance', handler:() => action(async () => {
+                        const bundle = await request('GET','/appearance-package?id=current');
+                        const url = URL.createObjectURL(new Blob([JSON.stringify(bundle)],{type:'application/json'}));
+                        const link = document.createElement('a'); link.href=url; link.download='proxmox-appearance.json'; link.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    })},
+                    {xtype:'filefield', fieldLabel:'Preview imported appearance', buttonText:'Choose JSON', accept:'.json',
+                        listeners:{change:field => action(async () => {
+                            const file = field.fileInputEl.dom.files[0];
+                            if (!file || file.size > 9*1024*1024) throw Error('Choose an appearance JSON file under 9 MiB.');
+                            await me.previewPackage(JSON.parse(await file.text()));
+                        })}}, history,
+                    {xtype:'button', text:'Preview saved appearance', handler:() => action(async () => {
+                        if (!history.getValue()) throw Error('Choose a saved appearance first.');
+                        await me.previewPackage(await request('GET','/appearance-package?id='+encodeURIComponent(history.getValue())));
+                    })}]};
+        },
+        previewPackage: async function (bundle) {
+            if (bundle?.format !== 'proxmox-makeover-appearance/1') throw Error('Unrecognized appearance file.');
+            const c = bundle.config, images = {}, urls = {};
+            if (!c || !['branded','follow','native'].includes(c.appearance_mode) ||
+                !['login','dashboard'].every(k => Object.hasOwn(fontFamilies,c.fonts?.[k])) ||
+                !Object.keys(defaults).every(k => /^#[0-9a-f]{6}$/i.test(c.colors?.[k])) ||
+                typeof c.show_storage_panel !== 'boolean') throw Error('Invalid appearance settings.');
+            const draft = copy(this.original);
+            for (const key of ['company_name','project_name','product_label','page_title','login_eyebrow','login_heading','login_subtitle','footer_text','website_url']) {
+                if (typeof c[key] !== 'string' || c[key].length > 512 || /[\x00-\x1f\x7f]/.test(c[key])) throw Error('Invalid ' + key);
+                draft[key] = c[key];
+            }
+            for (const key of ['appearance_mode','show_storage_panel']) draft[key] = c[key];
+            draft.colors = Object.fromEntries(Object.keys(defaults).map(k => [k,c.colors[k]]));
+            draft.fonts = {login:c.fonts.login,dashboard:c.fonts.dashboard};
+            try {
+                for (const kind of ['logo','favicon']) {
+                    const encoded = bundle.artwork?.[kind];
+                    if (typeof encoded !== 'string' || encoded.length > 4194304) throw Error('Invalid artwork.');
+                    const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+                    const header = new DataView(bytes.buffer);
+                    if (header.byteLength < 33 || header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
+                        ![16,20].every(i => header.getUint32(i) >= 64 && header.getUint32(i) <= 4096)) throw Error('Invalid PNG dimensions.');
+                    images[kind] = new File([bytes],kind+'.png',{type:'image/png'});
+                    urls[kind] = URL.createObjectURL(images[kind]);
+                    const image = new Image(); image.src=urls[kind]; await image.decode();
+                    if (kind === 'favicon' && image.width !== image.height) throw Error('The favicon must be square.');
+                }
+                if (this.destroyed) return;
+                Object.values(this.objectUrls).forEach(url => URL.revokeObjectURL(url));
+                this.draft = draft; this.files = images; this.objectUrls = {...urls};
+                this.fileErrors = {}; this.pendingFiles.clear();
+                Object.keys(urls).forEach(key => delete urls[key]);
+                this.buildControls();
+                const changed = Object.keys(draft).filter(k => JSON.stringify(draft[k]) !== JSON.stringify(this.original[k]));
+                Ext.Msg.alert('Appearance preview', html('Settings changed: ' + (changed.join(', ') || 'none') +
+                    '. Logo and favicon are staged. Review the preview and choose Apply or Reset edits.'));
+            } finally { Object.values(urls).forEach(url => URL.revokeObjectURL(url)); }
         },
         updateSwatch: function (name) {
             const button = this.down('#colorButton_' + name);
@@ -526,6 +625,13 @@
                 '--pm-login-font': font(this.draft.fonts?.login),
                 '--pm-login-heading-font': !this.draft.fonts?.login || this.draft.fonts.login === 'default' ? fontFamilies.serif : font(this.draft.fonts.login),
                 '--pm-dashboard-font': font(this.draft.fonts?.dashboard) };
+            if (this.draft.appearance_mode === 'follow') {
+                for (const key of ['--pm-bg', '--pm-surface', '--pm-raised']) variables[key] = 'var(--pwt-panel-background, Canvas)';
+                for (const key of ['--pm-text', '--pm-muted', '--pm-on-bg', '--pm-on-raised']) variables[key] = 'var(--pwt-text-color, CanvasText)';
+                variables['--pm-border'] = 'var(--pwt-chart-grid-stroke, GrayText)';
+                variables['--pm-accent'] = 'ButtonFace';
+                variables['--pm-on-accent'] = 'ButtonText';
+            }
             for (const panel of [this.sidePreview, this.mobilePreview, this.inlinePreview]) {
                 const element = panel?.rendered && panel.getEl()?.dom.querySelector('.pm-preview');
                 if (element) for (const [key, value] of Object.entries(variables)) element.style.setProperty(key, value);
@@ -536,15 +642,21 @@
             const version = encodeURIComponent(this.currentState.revision || 'preview');
             const logo = html(this.objectUrls.logo || '/pve2/images/SLS_Proxmox.png?v=' + version);
             const icon = html(this.objectUrls.favicon || '/pve2/images/SLS_Proxmox_Favicon.png?v=' + version);
+            if (c.appearance_mode === 'native') {
+                const title = mode === 'login' ? 'Proxmox VE Login' : 'Datacenter · Summary';
+                const contents = mode === 'login' ? '<p>Username</p><p>Password</p><p>Realm</p><strong>Login</strong>' +
+                    (this.passkeyAvailable ? '<p>Sign in with passkey</p>' : '') : '<p>Node · CPU usage · Memory</p><small>Sample data</small>';
+                return '<div class="pm-native-sample x-panel-body-default"><strong>' + title + '</strong>' + contents + '</div>';
+            }
             const brand = '<img class="pm-sample-logo" src="' + logo + '" alt="' + html(c.company_name) + ' logo">';
             const browser = '<div class="pm-sample-browser"><img src="' + icon + '" alt="">' + html(c.page_title) + '</div>';
             if (mode === 'login') return browser + '<div class="pm-sample-login"><div class="pm-sample-card">' + brand +
-                '<span class="pm-sample-eyebrow">' + html(c.login_eyebrow) + '</span><h3>' + html(c.login_heading) + '</h3><p>' + html(c.login_subtitle) + '</p>' +
+                '<span class="pm-sample-eyebrow">' + html(c.project_name) + ' · ' + html(c.login_eyebrow) + '</span><h3>' + html(c.login_heading) + '</h3><p>' + html(c.login_subtitle) + '</p>' +
                 '<div class="pm-sample-form"><span>Username</span><div>admin</div><span>Password</span><div>••••••••</div><span>Realm</span><div>Linux PAM</div></div>' +
-                '<div class="pm-sample-submit">Sign in with password</div>' + (window.SLLMakeoverLoginPasskeys ? '<div style="text-align:center;margin-top:6px">or</div><div class="pm-sample-submit pm-sample-passkey">Sign in with passkey</div>' : '') +
+                '<div class="pm-sample-submit">Sign in with password</div>' + (this.passkeyAvailable ? '<div style="text-align:center;margin-top:6px">or</div><div class="pm-sample-submit pm-sample-passkey">Sign in with passkey</div>' : '') +
                 '<footer>' + html(c.footer_text) + '<small>Powered by ' + html(c.product_label) + '</small></footer></div></div>';
             return browser + '<div class="pm-sample-dashboard"><header>' + brand + '<span>' + html(c.company_name) + '</span></header>' +
-                '<div class="pm-sample-workspace"><nav><strong>Datacenter</strong><span>▾ node</span><span>▸ guest</span></nav><main><h3>Node Summary</h3>' +
+                '<div class="pm-sample-workspace"><nav><strong>Datacenter</strong><span>▾ node</span><span>▸ guest</span></nav><main><h3>Node Summary</h3><small>Sample data</small>' +
                 '<div class="pm-sample-stats"><div>CPU usage<strong>12%</strong><i></i></div><div>Memory<strong>36%</strong><i></i></div></div>' +
                 (c.show_storage_panel ? '<article><h4>Disks and storage</h4><p>Physical disks</p><div class="pm-sample-disk"><span>Storage usage</span><strong>42%</strong></div><i></i></article>' : '') +
                 '<article><h4>Host system (/)</h4><p>Native Proxmox controls.</p></article></main></div></div>';
@@ -568,6 +680,11 @@
         },
         applyChanges: async function () {
             const me = this;
+            // Ext buffers text-field change events. Capture the last keystroke even
+            // when Apply was already enabled by a different edit.
+            if (me.canModify && !me.busy) {
+                for (const form of me.forms) form.getForm().getFields().each(field => field.checkChange());
+            }
             if (!me.canModify || me.busy || me.pendingFiles.size || Object.keys(me.fileErrors).length || me.legacyArtworkTooLarge() || !me.isDirty()) return;
             for (const form of me.forms) if (!form.getForm().isValid()) { me.tabs.setActiveTab(form); return; }
             const submitted = copy(me.draft);
@@ -615,6 +732,9 @@
     });
     function openMakeover() {
         if (!Proxmox.UserName) return;
+        if (!Ext.state.Manager.get('GuiCap')?.dc?.['Sys.Audit']) {
+            window.SLLMakeoverLoginPasskeys?.openManager(); return;
+        }
         const existing = Ext.ComponentQuery.query('sllMakeoverWindow')[0];
         if (existing) { existing.toFront(); return; }
         Ext.create('SLL.window.Makeover').show();
@@ -623,7 +743,7 @@
         const workspace = Ext.ComponentQuery.query('pveStdWorkspace')[0];
         const header = workspace?.down('[region=north]');
         if (!header) { if (attempt < 20) Ext.defer(() => installButton(attempt + 1), 250); return; }
-        if (!Proxmox.UserName) { header.down('#sllMakeoverButton')?.setHidden(true); return; }
+        if (!Proxmox.UserName || (!Ext.state.Manager.get('GuiCap')?.dc?.['Sys.Audit'] && !/@(?:pve|pam)$/.test(Proxmox.UserName))) { header.down('#sllMakeoverButton')?.setHidden(true); return; }
         if (!header.down('#sllMakeoverButton')) {
             const userButton = Ext.getCmp('userinfo');
             header.insert(userButton ? header.items.indexOf(userButton) : header.items.getCount(), {

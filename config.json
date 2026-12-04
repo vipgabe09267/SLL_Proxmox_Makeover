@@ -24,5 +24,6 @@
   "fonts": {
     "login": "default",
     "dashboard": "default"
-  }
+  },
+  "appearance_mode": "native"
 }

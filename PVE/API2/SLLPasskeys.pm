@@ -19,7 +19,7 @@ use PVE::SafeSyslog;
 use PVE::Tools;
 use base qw(PVE::RESTHandler);
 
-our $VERSION = '0.1-beta';
+our $VERSION = '0.2-beta';
 our $AUTH_HOOK_INSTALLED = 0;
 my $CORE = '/usr/local/libexec/proxmox-makeover/passkeys.py';
 my $LOCK = '/var/lib/proxmox-makeover/control.lock';
@@ -340,14 +340,15 @@ sub native_mode_snapshot {
 sub native_mode_payload {
     my ($snapshot) = @_;
     my $view = $snapshot->{public};
-    my $count = eval {
+    my $counts = eval {
         die "native generation unavailable\n" if !$snapshot->{binding};
-        my $list = bridge({op => 'list', rp => trusted_rp(), user => $snapshot->{user}, binding => $snapshot->{binding}});
+        my $list = bridge({op => 'list', rp => scalar(eval { trusted_rp() }), user => $snapshot->{user}, binding => $snapshot->{binding}});
         die "invalid primary credential metadata\n" if ref($list->{credentials}) ne 'ARRAY';
-        scalar(@{$list->{credentials}});
+        [scalar(@{$list->{credentials}}), scalar(grep { $_->{usable_here} } @{$list->{credentials}})];
     };
-    $view->{primary_key_count} = $@ ? undef : 0 + $count;
-    $view->{primary_ready} = $view->{mode} eq 'alternative' && defined($view->{primary_key_count}) && $view->{primary_key_count} > 0 ? JSON::PP::true : JSON::PP::false;
+    $view->{primary_key_count} = $counts ? 0 + $counts->[0] : undef;
+    $view->{usable_primary_key_count} = $counts ? 0 + $counts->[1] : undef;
+    $view->{primary_ready} = $view->{mode} eq 'alternative' && defined($view->{usable_primary_key_count}) && $view->{usable_primary_key_count} > 0 ? JSON::PP::true : JSON::PP::false;
     return $view;
 }
 sub require_primary_mode {
@@ -419,7 +420,7 @@ register_guarded({
     name => 'index', path => '', method => 'GET', protected => 1, allowtoken => 0, expose_credentials => 1,
     permissions => {user => 'all'}, parameters => {additionalProperties => 0, properties => {}},
     description => 'Primary login passkeys. Native passwords and TFA remain available.',
-    returns => {type => 'array'}, code => sub { interactive_user(0); return [map { {subdir => $_} } qw(status mode credentials register-begin register-finish login-begin login-finish remove-second-factor)]; },
+    returns => {type => 'array'}, code => sub { interactive_user(0); return [map { {subdir => $_} } qw(status mode credentials register-begin register-finish login-begin login-finish remove-second-factor rename-login-key remove-login-key)]; },
 });
 __PACKAGE__->register_method({
     name => 'status', path => 'status', method => 'GET', protected => 1, allowtoken => 0,
@@ -437,7 +438,7 @@ __PACKAGE__->register_method({
             }
             $supported = $STATUS_CACHE->{supported};
         }
-        my $result = {version => $VERSION, primary_passkeys => JSON::PP::true, secondary_removal => JSON::PP::true, per_user_mode => JSON::PP::true,
+        my $result = {version => $VERSION, primary_passkeys => JSON::PP::true, secondary_removal => JSON::PP::true, per_user_mode => JSON::PP::true, key_inventory => JSON::PP::true,
             supported => $supported ? JSON::PP::true : JSON::PP::false, rp => $rp};
         $result->{reason} = !$rp ? 'Configure WebAuthn in Datacenter -> Options with this node trusted HTTPS origin before adding login passkeys.' :
             'The login passkey service is unavailable. Ask the administrator to check the installation.' if !$supported;
@@ -513,7 +514,7 @@ register_guarded({
     name => 'credentials', path => 'credentials', method => 'GET', protected => 1, allowtoken => 0, expose_credentials => 1,
     permissions => {user => 'all'}, parameters => {additionalProperties => 0, properties => {}},
     description => 'List only the current user primary login passkeys.', returns => {type => 'object'},
-    code => sub { my ($user) = local_user(interactive_user(0)); return bridge({op => 'list', rp => trusted_rp(), user => $user, binding => account_binding($user)}); },
+    code => sub { my ($user) = local_user(interactive_user(0)); return bridge({op => 'list', rp => scalar(eval { trusted_rp() }), user => $user, binding => account_binding($user)}); },
 });
 register_guarded({
     name => 'register_begin', path => 'register-begin', method => 'POST', protected => 1, allowtoken => 0, expose_credentials => 1,
@@ -541,14 +542,29 @@ register_guarded({
     },
 });
 register_guarded({
-    name => 'delete', path => 'credentials/{id}', method => 'DELETE', protected => 1, allowtoken => 0, expose_credentials => 1,
-    permissions => {user => 'all'}, parameters => {additionalProperties => 0, properties => {id => {type => 'string', pattern => '^[0-9a-f]{64}$', minLength => 64, maxLength => 64}}},
+    name => 'rename_key', path => 'rename-login-key', method => 'POST', protected => 1, allowtoken => 0, expose_credentials => 1,
+    permissions => {user => 'all'}, parameters => {additionalProperties => 0, properties => {
+        id => {type => 'string', pattern => '^[0-9a-f]{64}$', minLength => 64, maxLength => 64},
+        description => {type => 'string', minLength => 1, maxLength => 64},
+    }}, description => 'Rename an owned login passkey.', returns => {type => 'object'},
+    code => sub {
+        my ($param) = @_;
+        my ($user) = local_user(interactive_user(1));
+        return bridge({op => 'rename', user => $user, binding => account_binding($user), rp => scalar(eval { trusted_rp() }),
+            id => $param->{id}, description => description($param->{description})});
+    },
+});
+register_guarded({
+    name => 'delete', path => 'remove-login-key', method => 'POST', protected => 1, allowtoken => 0, expose_credentials => 1,
+    permissions => {user => 'all'}, parameters => {additionalProperties => 0, properties => {password => {type => 'string', minLength => 1, maxLength => 1024}, id => {type => 'string', pattern => '^[0-9a-f]{64}$', minLength => 64, maxLength => 64}}},
     description => 'Remove only a primary passkey belonging to the current user.', returns => {type => 'object'},
     code => sub {
         my ($param) = @_;
         my ($user) = local_user(interactive_user(1));
         die "invalid passkey id\n" if !defined($param->{id}) || ref($param->{id}) || $param->{id} !~ /\A[0-9a-f]{64}\z/;
-        my $result = bridge({op => 'delete', rp => trusted_rp(), user => $user, binding => account_binding($user), id => $param->{id}});
+        my $proof = eval { verify_primary_password($user, $param->{password}) };
+        authentication_failure() if $@ || !$proof || $proof->{user} ne $user;
+        my $result = bridge({op => 'delete', rp => scalar(eval { trusted_rp() }), user => $user, binding => $proof->{binding}, id => $param->{id}});
         audit_credential('revoked', $user, $param->{id});
         return $result;
     },

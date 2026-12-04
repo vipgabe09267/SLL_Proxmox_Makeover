@@ -191,7 +191,7 @@ my $driver_pid;
 my ($driver_out, $driver_in);
 sub allowed_path {
     my ($path) = @_;
-    return $path =~ m{\A/api2/(?:json|extjs)/(?:sll-passkeys/(?:status|mode|credentials(?:/[0-9a-f]{64})?|register-begin|register-finish|login-begin|login-finish|remove-second-factor)|access/ticket)\z};
+    return $path =~ m{\A/api2/(?:json|extjs)/(?:sll-passkeys/(?:status|mode|credentials(?:/[0-9a-f]{64})?|register-begin|register-finish|login-begin|login-finish|remove-second-factor|remove-login-key|rename-login-key)|access/ticket)\z};
 }
 sub start_server {
     my ($socket, $trusted) = @_;
@@ -278,7 +278,7 @@ sub start_server {
             my ($self, $request_state) = @_;
             my $path = URI::Escape::uri_unescape($request_state->{request}->uri->path());
             if (!allowed_path($path)) { $self->error($request_state, 403, 'Fixture route unavailable'); return 0; }
-            if ($path =~ m{/sll-passkeys/(?:remove-second-factor|mode)\z}) {
+            if ($path =~ m{/sll-passkeys/(?:remove-second-factor|remove-login-key|mode)\z}) {
                 die "password-bearing query reached native fixture\n" if defined($request_state->{request}->uri->query());
             }
             return $original_header->(@_);
@@ -541,7 +541,7 @@ my $ok = eval {
     my ($reset_list_response, $reset_list) = http_call('GET', '/sll-passkeys/credentials', undef, undef, $login->{ticket});
     is($reset_list_response->code, 200, 'current generation can request own metadata after password reset');
     is_deeply($reset_list->{credentials}, [], 'previous generation metadata is hidden after password reset');
-    my ($reset_delete) = http_call('DELETE', '/sll-passkeys/credentials/' . $credential->{id}, undef, $login->{CSRFPreventionToken}, $login->{ticket});
+    my ($reset_delete) = http_call('POST', '/sll-passkeys/remove-login-key', {id => $credential->{id}, password => 'fixture-password'}, $login->{CSRFPreventionToken}, $login->{ticket});
     cmp_ok($reset_delete->code, '>=', 400, 'current generation cannot revoke a previous-generation credential by remembered ID');
     write_bytes($userfile, '', 0644);
     my (undef, $deleted_user_begin) = http_call('POST', '/sll-passkeys/login-begin', {}, 'SLL-Passkey-Login');
@@ -557,7 +557,7 @@ my $ok = eval {
     is($recreated_list_response->code, 200, 'recreated native identity can request own credential metadata');
     is_deeply($recreated_list->{credentials}, [], 'recreated username cannot view previous account key names or timestamps');
     write_bytes("$public/password-record", '$6$fixture$' . ('A' x 86), 0644);
-    my ($remove_response) = http_call('DELETE', '/sll-passkeys/credentials/' . $credential->{id}, undef, $login->{CSRFPreventionToken}, $login->{ticket});
+    my ($remove_response) = http_call('POST', '/sll-passkeys/remove-login-key', {id => $credential->{id}, password => 'fixture-password'}, $login->{CSRFPreventionToken}, $login->{ticket});
     is($remove_response->code, 200, 'native full session and CSRF revoke own primary credential');
     my (undef, $deleted_begin) = http_call('POST', '/sll-passkeys/login-begin', {}, 'SLL-Passkey-Login');
     my $deleted_assertion = proof('assert', $deleted_begin);

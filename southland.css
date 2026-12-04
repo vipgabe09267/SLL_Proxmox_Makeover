@@ -6,17 +6,30 @@
     --sls-font: var(--sls-dashboard-font, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
     scrollbar-color: var(--sls-border-strong) var(--sls-bg);
 }
-.sls-brand body.sls-login-active { --sls-font: var(--sls-login-font, sans-serif); }
+:root.sls-follow {
+    --sls-font: var(--sls-dashboard-font, sans-serif);
+    --sls-bg: var(--pwt-panel-background, Canvas);
+    --sls-text: var(--pwt-text-color, CanvasText);
+    --sls-muted: var(--sls-text);
+    --sls-on-bg: var(--sls-text);
+    --sls-accent-text: var(--sls-text);
+    --sls-border: var(--pwt-chart-grid-stroke, GrayText);
+    --sls-border-strong: var(--sls-border);
+    --sls-success: var(--pwt-gauge-default, Highlight);
+    --sls-warning: var(--pwt-gauge-warn, #aa6100);
+    --sls-error: var(--pwt-gauge-crit, #bd3131);
+}
+:is(.sls-brand, .sls-follow) body.sls-login-active { --sls-font: var(--sls-login-font, sans-serif); }
 /* Native components set their own families; change text without touching icons or consoles. */
-.sls-brand .x-panel-header-title, .sls-brand .x-window-header-title,
-.sls-brand .x-btn-inner, .sls-brand .x-tab-inner, .sls-brand .x-grid-cell-inner,
-.sls-brand .x-column-header-text, .sls-brand .x-tree-node-text,
-.sls-brand .x-treelist-item-text, .sls-brand .x-form-item-label,
-.sls-brand .x-form-item-label-inner, .sls-brand .x-form-text,
-.sls-brand .x-form-display-field, .sls-brand .x-form-cb-label,
-.sls-brand .x-toolbar-text, .sls-brand .x-menu-item-text,
-.sls-brand .x-boundlist-item, .sls-brand .x-fieldset-header-text,
-.sls-brand .x-mask-msg-text { font-family: var(--sls-font); }
+:is(.sls-brand, .sls-follow) .x-panel-header-title, :is(.sls-brand, .sls-follow) .x-window-header-title,
+:is(.sls-brand, .sls-follow) .x-btn-inner, :is(.sls-brand, .sls-follow) .x-tab-inner, :is(.sls-brand, .sls-follow) .x-grid-cell-inner,
+:is(.sls-brand, .sls-follow) .x-column-header-text, :is(.sls-brand, .sls-follow) .x-tree-node-text,
+:is(.sls-brand, .sls-follow) .x-treelist-item-text, :is(.sls-brand, .sls-follow) .x-form-item-label,
+:is(.sls-brand, .sls-follow) .x-form-item-label-inner, :is(.sls-brand, .sls-follow) .x-form-text,
+:is(.sls-brand, .sls-follow) .x-form-display-field, :is(.sls-brand, .sls-follow) .x-form-cb-label,
+:is(.sls-brand, .sls-follow) .x-toolbar-text, :is(.sls-brand, .sls-follow) .x-menu-item-text,
+:is(.sls-brand, .sls-follow) .x-boundlist-item, :is(.sls-brand, .sls-follow) .x-fieldset-header-text,
+:is(.sls-brand, .sls-follow) .x-mask-msg-text { font-family: var(--sls-font); }
 .sls-brand .x-body, .sls-brand body.x-border-layout-ct, .sls-brand div.x-border-layout-ct {
     background-color: var(--sls-bg); color: var(--sls-on-bg); font-family: var(--sls-font);
 }
@@ -95,9 +108,9 @@
 .sls-brand #versioninfo { font-family: var(--sls-font); color: var(--sls-on-bg); font-size: 13px !important; }
 .sls-brand #userinfo { background: var(--sls-raised) !important; border-color: var(--sls-border-strong) !important; }
 .sls-brand #userinfo .x-btn-inner, .sls-brand #userinfo .x-btn-icon-el { color: var(--sls-on-raised); }
-.sls-brand .sls-logo { overflow: hidden; }
-.sls-brand .sls-logo img { display: block; width: 100%; height: 100%; }
-.sls-brand .sls-logo img, .sls-brand img[id^="proxmoxLogoSvg-"], .sls-brand img[id^="proxmoxlogo-"] { filter: none !important; object-fit: contain; }
+:is(.sls-brand, .sls-follow) .sls-logo { overflow: hidden; }
+:is(.sls-brand, .sls-follow) .sls-logo img { display: block; width: 100%; height: 100%; }
+:is(.sls-brand, .sls-follow) .sls-logo img, .sls-brand img[id^="proxmoxLogoSvg-"], .sls-brand img[id^="proxmoxlogo-"] { filter: none !important; object-fit: contain; }
 #sls-login-scene { display: none; }
 .sls-login-active #sls-login-scene { display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; background: var(--sls-bg); }
 .sls-login-active > .x-border-item { visibility: hidden; }

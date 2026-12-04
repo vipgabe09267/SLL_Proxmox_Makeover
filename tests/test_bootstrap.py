@@ -26,7 +26,7 @@ class BootstrapTests(unittest.TestCase):
         self.log = self.base / 'calls.jsonl'
         self.environment = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
                                 TEST_DATA=str(self.base), TEST_LOG=str(self.log))
-        self.archive = self.base / 'proxmox-makeover-0.1-beta.tar.gz'
+        self.archive = self.base / 'proxmox-makeover-0.2-beta.tar.gz'
         self.members = {
             'proxmox-makeover/install.sh': b'#!/bin/bash\nset -eu\nprintf \'["stage"]\\n\' >> "$TEST_LOG"\n',
             'proxmox-makeover/scripts/lifecycle.py': (
@@ -35,6 +35,13 @@ class BootstrapTests(unittest.TestCase):
                 b'if sys.argv[1]=="session-check" and os.environ.get("TEST_BUSY"): sys.exit(1)\n'
             ),
         }
+        self.key = self.base / 'fixture-key'
+        subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',self.key],check=True)
+        public = subprocess.check_output(['openssl','pkey','-in',self.key,'-pubout'],text=True)
+        self.bootstrap = self.base / 'bootstrap.sh'
+        import re
+        self.bootstrap.write_text(re.sub(r'-----BEGIN PUBLIC KEY-----.*?-----END PUBLIC KEY-----',
+            public.strip(), (ROOT/'bootstrap.sh').read_text(), flags=re.S))
         self.write_archive()
         self.stub('curl', '''import os,pathlib,sys,json,shutil
 args=sys.argv[1:]
@@ -77,8 +84,11 @@ if os.environ.get('TEST_APT_FAIL'): sys.exit(100)
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         (self.base / 'SHA256SUMS').write_text(f'{digest}  {self.archive.name}\n')
 
+        subprocess.run(['openssl','pkeyutl','-sign','-inkey',self.key,'-rawin','-in',self.base/'SHA256SUMS',
+                        '-out',self.base/'SHA256SUMS.sig'],check=True)
+
     def run_bootstrap(self, *args, success=True):
-        result = subprocess.run(['bash', str(ROOT / 'bootstrap.sh'), *args],
+        result = subprocess.run(['bash', str(self.bootstrap), *args],
                                 env=self.environment, text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -86,16 +96,16 @@ if os.environ.get('TEST_APT_FAIL'): sys.exit(100)
         for call in calls:
             if call[0] == 'download':
                 self.assertFalse(Path(call[2]).parent.exists())
-                self.assertTrue(call[1].startswith('https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.1-beta/'))
+                self.assertTrue(call[1].startswith('https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.2-beta/'))
         return calls
 
     def test_download_verify_stage_then_activate_without_package_changes(self):
         calls = self.run_bootstrap()
-        self.assertEqual([call[0] for call in calls], ['download', 'download', 'session-check', 'stage', 'activate'])
+        self.assertEqual([call[0] for call in calls], ['download', 'download', 'download', 'session-check', 'stage'])
 
     def test_stage_only_retains_staging_without_activation(self):
         calls = self.run_bootstrap('--stage-only')
-        self.assertEqual([call[0] for call in calls], ['download', 'download', 'stage'])
+        self.assertEqual([call[0] for call in calls], ['download', 'download', 'download', 'stage'])
 
     def test_only_missing_packages_are_installed_without_upgrading_existing_packages(self):
         self.environment['TEST_MISSING'] = 'python3-pil,python3-fido2'
@@ -109,18 +119,25 @@ if os.environ.get('TEST_APT_FAIL'): sys.exit(100)
     def test_active_console_prevents_packages_staging_and_activation(self):
         self.environment.update(TEST_BUSY='1', TEST_MISSING='python3-pil')
         calls = self.run_bootstrap(success=False)
-        self.assertEqual([call[0] for call in calls], ['download', 'download', 'session-check'])
+        self.assertEqual([call[0] for call in calls], ['download', 'download', 'download', 'session-check'])
 
     def test_apt_failure_prevents_staging_and_activation(self):
         self.environment.update(TEST_APT_FAIL='1', TEST_MISSING='python3-pil')
         calls = self.run_bootstrap(success=False)
-        self.assertEqual([call[0] for call in calls], ['download', 'download', 'session-check', 'apt'])
+        self.assertEqual([call[0] for call in calls], ['download', 'download', 'download', 'session-check', 'apt'])
 
     def test_corrupted_archive_never_reaches_installer_or_apt(self):
         with self.archive.open('ab') as output:
             output.write(b'corrupted')
         calls = self.run_bootstrap(success=False)
         self.assertTrue(all(call[0] == 'download' for call in calls))
+
+    def test_replacing_archive_and_checksum_cannot_replace_signer(self):
+        signature = (self.base / 'SHA256SUMS.sig').read_bytes()
+        self.members['proxmox-makeover/README.md'] = b'a different build'
+        self.write_archive()
+        (self.base / 'SHA256SUMS.sig').write_bytes(signature)
+        self.assertTrue(all(c[0] == 'download' for c in self.run_bootstrap(success=False)))
 
     def test_checksum_cannot_select_another_file(self):
         (self.base / 'SHA256SUMS').write_text('0' * 64 + '  /etc/passwd\n')

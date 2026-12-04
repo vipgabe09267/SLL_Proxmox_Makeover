@@ -33,9 +33,10 @@ async function startFixture(options = {}) {
     fs.mkdirSync(path.join(root, 'evidence'), { recursive: true });
     const fixtureUser = options.user || 'preview@pam';
     let config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8'));
+    config.appearance_mode = 'branded';
     if (options.config) config = { ...config, ...JSON.parse(JSON.stringify(options.config)) };
     const legacy = options.legacy === true;
-    if (legacy) { config.schema_version = 1; delete config.update_safe; delete config.fonts; }
+    if (legacy) { config.schema_version = 1; delete config.update_safe; delete config.fonts; delete config.appearance_mode; }
     let revision = 'offline-revision-1';
     const writes = [];
     const requests = [];
@@ -153,7 +154,7 @@ async function startFixture(options = {}) {
                 if (legacy) {
                     if (Object.keys(payload).some(key => !['config_json', 'logo_base64', 'favicon_base64'].includes(key))) return send(null, 400);
                     const candidate = JSON.parse(payload.config_json);
-                    if (candidate.schema_version !== 1 || Object.hasOwn(candidate, 'update_safe') || Object.hasOwn(candidate, 'fonts')) return send(null, 400);
+                    if (candidate.schema_version !== 1 || Object.hasOwn(candidate, 'appearance_mode') || Object.hasOwn(candidate, 'update_safe') || Object.hasOwn(candidate, 'fonts')) return send(null, 400);
                 } else if (payload.expected_revision !== revision) return send(null, 409);
                 const assets = {};
                 for (const kind of ['logo', 'favicon']) {

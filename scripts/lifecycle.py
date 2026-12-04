@@ -33,7 +33,7 @@ _release_module = importlib.util.module_from_spec(_release_spec)
 _release_spec.loader.exec_module(_release_module)
 selected_release_inputs = _release_module.selected_inputs
 
-VERSION = '0.1-beta'
+VERSION = '0.2-beta'
 STATE = '/var/lib/proxmox-makeover'
 MANIFEST = STATE + '/manifest.json'
 PENDING = STATE + '/staged.json'
@@ -480,6 +480,14 @@ def restore_preferences(layout, preferences, reason):
     current = dict(preferences)
     config_bytes = current.get(CONFIG)
     program = layout.path(HELPER)
+    if config_bytes and program.exists() and b'appearance_mode' not in program.read_bytes():
+        config = json.loads(config_bytes)
+        if 'appearance_mode' in config or config.get('website_url') == '':
+            layout.write(STATE + '/retained/' + stamp() + '/config-v02.json', config_bytes, 0o600)
+            config.pop('appearance_mode', None)
+            if not config.get('website_url'):
+                config['website_url'] = 'https://localhost/'
+            current[CONFIG] = config_bytes = (json.dumps(config, indent=2) + '\n').encode()
     if config_bytes and program.exists() and digest(program.read_bytes()) == LEGACY_SCHEMA1_HELPER:
         config = json.loads(config_bytes)
         if config.get('schema_version') == 2:
@@ -503,7 +511,9 @@ def stamp():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:8]
 
 
-def stage(layout, source):
+def stage(layout, source, southland=False):
+    if layout.json(MANIFEST, {}).get('status') == 'pending-uninstall':
+        raise RuntimeError('An uninstall is pending. Resolve it before staging an installation.')
     # Validate the complete release before storing it. Never execute a remote
     # fetch, package installation, or a service action while staging.
     payload(source)
@@ -513,10 +523,11 @@ def stage(layout, source):
         checked_path(path)
         mode = 0o755 if path.name in ('install.sh', 'proxmox-makeover', 'sls-proxmox-branding', 'sll-pveproxy', 'sll-pvedaemon') else 0o644
         layout.write(release + '/' + str(relative), path.read_bytes(), mode)
-    layout.save(PENDING, {'version': VERSION, 'release': release, 'status': 'staged'})
+    layout.save(PENDING, {'version': VERSION, 'release': release, 'status': 'staged', 'southland': southland})
     print(f'Proxmox Makeover {VERSION} staged; installed presentation and daemons were untouched.')
     print('Activate in a coordinated interruption window after closing consoles and tasks:')
     print('bash ' + shlex.quote(str(layout.path(release + '/install.sh'))) + ' --activate')
+    return release
 
 
 def snapshot(layout, names, operation):
@@ -715,7 +726,7 @@ def requires_passkey_backend(manifest):
                 and 'primary_passkeys' in manifest.get('features', []))
 
 
-def loaded_api_health(layout):
+def loaded_api_health(layout, expected_version=VERSION):
     """Check resident proxy and protected daemon dispatch without a ticket.
 
     The exact public status route is protected and therefore forwarded by the
@@ -737,7 +748,7 @@ def loaded_api_health(layout):
                 raise RuntimeError('Resident Makeover status route is unavailable or oversized.')
             value = json.loads(raw)
             data = value.get('data') if isinstance(value, dict) else None
-            if not isinstance(data, dict) or data.get('version') != VERSION or data.get('primary_passkeys') is not True or type(data.get('supported')) is not bool:
+            if not isinstance(data, dict) or data.get('version') != expected_version or data.get('primary_passkeys') is not True or type(data.get('supported')) is not bool:
                 raise RuntimeError('Resident Makeover API version or passkey capability does not match the installed release.')
             configured = data.get('rp') is not None
             if configured and not data['supported']:
@@ -752,11 +763,18 @@ def loaded_api_health(layout):
             connection.close()
 
 
-def install(layout, source, activate):
+def install(layout, source, activate, southland=False):
     source = checked_path(source)
     files = payload(source)
+    pending = layout.json(PENDING, {})
+    if activate and pending.get('release') and layout.path(pending['release']) == source:
+        southland = southland or pending.get('southland', False)
+    if southland:
+        config = json.loads(files[CONFIG][0])
+        config['appearance_mode'] = 'branded'
+        files[CONFIG] = ((json.dumps(config, indent=2) + '\n').encode(), 0o600)
     if layout.live and not activate:
-        stage(layout, source)
+        stage(layout, source, southland)
         return
     preflight(layout)
     guard_sessions(layout)
@@ -1030,7 +1048,7 @@ def rollback(layout, activate):
             layout.release_legacy_overlay()
             restart_daemons(layout)
             if requires_passkey_backend(prior):
-                loaded_api_health(layout)
+                loaded_api_health(layout, prior['version'])
             with layout.presentation_locked():
                 for name in deferred:
                     layout.unlink(name)
@@ -1056,7 +1074,7 @@ def rollback(layout, activate):
                 try:
                     restart_daemons(layout)
                     if requires_passkey_backend(recovery.get('manifest')):
-                        loaded_api_health(layout)
+                        loaded_api_health(layout, recovery['manifest']['version'])
                     if layout.live and layout.path('/etc/systemd/system/sls-proxmox-branding.path').exists():
                         run(['systemctl', 'enable', '--now', 'sls-proxmox-branding.path'])
                 except Exception as error:
@@ -1071,14 +1089,72 @@ def rollback(layout, activate):
     print('Latest installer transaction rolled back; retained recovery history remains available.')
 
 
+def cleanup(layout, apply):
+    """Retain current, staged and recoverable history including transitive preimages."""
+    catalog, keep = {}, set()
+    def references(value):
+        if isinstance(value, str):
+            for prefix in (STATE + '/releases/', STATE + '/transactions/'):
+                if value.startswith(prefix):
+                    yield prefix + value[len(prefix):].split('/')[0]
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from references(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from references(item)
+    for group in ('releases', 'transactions'):
+        base = STATE + '/' + group
+        directory = layout.path(base)
+        if not directory.is_dir():
+            continue
+        known = []
+        for item in sorted(directory.iterdir(), reverse=True):
+            pattern = r'\d{8}T\d{6}Z-[0-9a-f]{8}'
+            if group == 'releases':
+                pattern = r'[0-9][0-9A-Za-z.-]*-' + pattern
+            if not re.fullmatch(pattern, item.name):
+                continue
+            name = base + '/' + item.name
+            if not layout.path(name).is_dir():
+                raise RuntimeError('Unsafe installer history entry.')
+            doc = layout.json(name + '/transaction.json') if group == 'transactions' else {}
+            if not isinstance(doc, dict):
+                raise RuntimeError('Cannot establish installer history references; nothing was removed.')
+            if group == 'transactions' and doc.get('status') not in ('committed', 'rolled-back'):
+                keep.add(name)
+            catalog[name] = doc
+            known.append(name)
+        keep.update(known[:2])
+    for path in (MANIFEST, PENDING, MAINTENANCE, STATE + '/latest-transaction.json'):
+        keep.update(references(layout.json(path)))
+    todo = list(keep)
+    while todo:
+        for ref in references(catalog.get(todo.pop())):
+            if ref not in keep:
+                keep.add(ref)
+                todo.append(ref)
+    candidates = sorted(set(catalog) - keep)
+    for name in candidates:
+        print(('Removing ' if apply else 'Would remove ') + name)
+        if apply:
+            shutil.rmtree(layout.path(name))
+    if not candidates:
+        print('No unreferenced installer history to remove.')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest='command', required=True)
-    for name in ('install', 'activate', 'status', 'apply', 'uninstall', 'rollback', 'session-check'):
+    for name in ('install', 'activate', 'status', 'apply', 'uninstall', 'rollback', 'session-check', 'cleanup'):
         command = subcommands.add_parser(name)
         command.add_argument('--root', default='/', help='Isolated fixture root; never invokes host services')
+        if name == 'cleanup':
+            command.add_argument('--apply', action='store_true', help='Remove unreferenced history')
         if name == 'install':
             command.add_argument('--source', required=True)
+            command.add_argument('--southland', action='store_true', help='Use Southland branding on first install')
+            command.add_argument('--retain', action='store_true', help='Activate from a retained copy under the same installer lock')
         if name in ('install', 'uninstall', 'rollback'):
             group = command.add_mutually_exclusive_group()
             group.add_argument('--activate', action='store_true', help='Explicitly permit guarded daemon interruption')
@@ -1095,8 +1171,15 @@ def main(argv=None):
         print('No active Proxmox task or console session was found.' if layout.live else 'Fixture: host session inspection skipped.')
         return
     with layout.locked():
-        if args.command == 'install':
-            install(layout, Path(args.source), args.activate)
+        if args.command == 'cleanup':
+            cleanup(layout, args.apply)
+        elif args.command == 'install':
+            source = Path(args.source)
+            if args.retain and args.activate:
+                source = layout.path(stage(layout, source, args.southland))
+            install(layout, source, args.activate, args.southland)
+            if args.activate and layout.live and layout.json(MANIFEST, {}).get('status') != 'active':
+                raise RuntimeError('Requested installation did not become active.')
         elif args.command == 'activate':
             activate(layout)
         elif args.command == 'apply':

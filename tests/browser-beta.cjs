@@ -69,7 +69,7 @@ const field = async (page, name, value) => page.evaluate(({name, value}) => {
                 assert.match(await page.locator('.pm-native-preview-panel:visible').innerText(),/Example <Labs>/);
                 assert.equal(await page.locator('.pm-preview labs').count(),0);
                 await field(page,'color_surface','#ffffff'); await field(page,'color_text','#ffffff');
-                assert.equal(await page.locator('.pm-preview:visible').evaluate(el=>getComputedStyle(el).getPropertyValue('--pm-text').trim()),'#111512');
+                assert.equal(await page.locator('.pm-preview:visible').evaluate(el=>getComputedStyle(el).getPropertyValue('--pm-text').trim()),'#000000');
                 await page.getByRole('button',{name:'Preview dashboard',exact:true}).click();
                 assert.ok(await page.locator('.pm-sample-dashboard:visible').count()>0);
                 await tab(page,'loginTab');

@@ -171,8 +171,11 @@
                     destroy: owner => dialogs.delete(owner) },
             });
             dialogs.add(dialog);
+            const lastEnabled = selected.get('enable') && store.getRange().filter(row => row.get('enable')).length === 1;
+            const consequence = lastEnabled ? 'This is your last enabled two-factor key. Removing it returns your account to login-alternative mode. A saved login passkey can sign you in again. Other required factors still apply.' :
+                'Your passkey mode will stay the same.';
             dialog.formPanel.insert(0, { xtype: 'component', margin: '0 0 10 0',
-                html: 'Remove <strong>' + html(selected.get('description')) + '</strong> from ' + html(user) + '? This removes that two-factor key only.' });
+                html: 'Remove <strong>' + html(selected.get('description')) + '</strong> from ' + html(user) + '? ' + consequence });
             const cancelButton = dialog.getDockedItems('toolbar[dock=bottom]')[0].insert(0, {
                 xtype: 'button', text: 'Cancel', itemId: 'sll-cancel-second-factor-removal', reference: 'sllCancelSecondFactorRemoval', handler: () => dialog.close(),
             });

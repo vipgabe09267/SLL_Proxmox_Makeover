@@ -1,8 +1,12 @@
 [Unit]
 Description=Repair Proxmox Makeover presentation after package updates
 After=pve-cluster.service
+StartLimitIntervalSec=10s
+StartLimitBurst=8
 
 [Service]
 Type=oneshot
+# Package extraction and Apply can replace several watched files in one burst.
+ExecStartPre=/usr/bin/sleep 2
 ExecStart=/usr/local/sbin/sls-proxmox-branding --automatic
 UMask=0077

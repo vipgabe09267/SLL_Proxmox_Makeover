@@ -58,7 +58,7 @@ class InstallerTests(unittest.TestCase):
         self.assertIn('BEGIN SOUTHLAND BRANDING', template)
         self.assertIn('current package', template)
         manifest = self.layout.json(lifecycle.MANIFEST)
-        self.assertEqual(manifest['version'], '0.1-beta')
+        self.assertEqual(manifest['version'], '0.2-beta')
         for name in ('/usr/local/libexec/sll-pveproxy', '/usr/local/libexec/sll-pvedaemon', '/usr/local/sbin/proxmox-makeover'):
             self.assertEqual(self.layout.path(name).stat().st_mode & 0o777, 0o755)
         self.assertEqual(self.layout.path(lifecycle.CONFIG).stat().st_mode & 0o777, 0o600)
@@ -114,10 +114,29 @@ class InstallerTests(unittest.TestCase):
         result = subprocess.run(['python3', str(source / 'tools/build-release.py')], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         import tarfile
-        with tarfile.open(source / 'dist/proxmox-makeover-0.1-beta.tar.gz') as archive:
+        with tarfile.open(source / 'dist/proxmox-makeover-0.2-beta.tar.gz') as archive:
             names = set(archive.getnames())
         self.assertEqual(names, {'proxmox-makeover/' + str(item.relative_to(release)) for item in release.rglob('*') if item.is_file()})
         self.assertFalse(any('private fixture material' in (release / name).read_text(errors='ignore') for name in ('.gitignore', 'README.md')))
+
+    def test_pending_uninstall_refuses_staging_before_local_changes(self):
+        self.layout.save(lifecycle.MANIFEST, {'status':'pending-uninstall'})
+        with self.assertRaisesRegex(RuntimeError, 'uninstall is pending'):
+            lifecycle.stage(self.layout, REPO)
+        self.assertIsNone(self.layout.json(lifecycle.PENDING))
+
+    def test_cleanup_keeps_rollback_references_and_requires_apply(self):
+        names = [lifecycle.STATE + '/releases/0.1-beta-20261114T20244' + str(i) + 'Z-00000000' for i in range(5)]
+        for name in names:
+            self.layout.write(name + '/VERSION', b'0.1-beta')
+        txn = lifecycle.STATE + '/transactions/20261201T120000Z-00000000'
+        self.layout.save(txn + '/transaction.json', {'status':'committed', 'manifest':{'source':names[0]}})
+        self.layout.save(lifecycle.STATE + '/latest-transaction.json', {'transaction':txn})
+        self.layout.save(lifecycle.PENDING, {'release':names[1]})
+        lifecycle.cleanup(self.layout, False)
+        self.assertTrue(all(self.layout.path(name).exists() for name in names))
+        lifecycle.cleanup(self.layout, True)
+        self.assertEqual([self.layout.path(name).exists() for name in names], [True,True,False,True,True])
 
     def test_upgrade_preserves_configuration_and_uploaded_artwork(self):
         self.invoke()
@@ -270,7 +289,7 @@ class InstallerTests(unittest.TestCase):
         connection = MagicMock()
         response = connection.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps({'data': {'version': '0.1-beta', 'primary_passkeys': True, 'supported': False, 'rp': None}}).encode()
+        response.read.return_value = json.dumps({'data': {'version': '0.2-beta', 'primary_passkeys': True, 'supported': False, 'rp': None}}).encode()
         with patch.object(lifecycle.http.client, 'HTTPSConnection', return_value=connection) as factory:
             result = lifecycle.loaded_api_health(self.layout)
         self.assertFalse(result['supported'])  # Missing RP config is not an unloaded module.
@@ -285,7 +304,7 @@ class InstallerTests(unittest.TestCase):
         connection = MagicMock()
         response = connection.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps({'data': {'version': '0.1-beta', 'primary_passkeys': True,
+        response.read.return_value = json.dumps({'data': {'version': '0.2-beta', 'primary_passkeys': True,
             'supported': False, 'rp': {'id': 'pve.example.test', 'name': 'Fixture', 'origin': 'https://pve.example.test'}}}).encode()
         with patch.object(lifecycle.http.client, 'HTTPSConnection', return_value=connection), patch.object(lifecycle.time, 'sleep'):
             with self.assertRaisesRegex(RuntimeError, 'health check failed'):

@@ -215,20 +215,16 @@ class Passkeys:
         require((1, 2) <= tuple(int(v) for v in version[:2]) < (3, 0))
         op = request.get('op')
         require(op in ('status', 'list', 'register_begin', 'register_finish',
-                       'login_begin', 'login_finish', 'delete'))
-        rp = validate_rp(request.get('rp'))
+                       'login_begin', 'login_finish', 'delete', 'rename'))
+        management = op in ('list', 'delete', 'rename')
+        rp = None if management and request.get('rp') is None else validate_rp(request.get('rp'))
         if op == 'status':
             return {'supported': True}
         user = validate_user(request.get('user')) if op not in ('login_begin', 'login_finish') else None
         binding = request.get('binding')
-        if op in ('list', 'delete', 'register_begin', 'register_finish'):
+        if op in ('list', 'delete', 'rename', 'register_begin', 'register_finish'):
             require(isinstance(binding, str) and KEY_RE.fullmatch(binding) is not None)
         now = int(self.now())
-        server = Fido2Server({'id': rp['id'], 'name': rp['name']},
-                             attestation='none', verify_origin=lambda value: value == rp['origin'])
-        server.allowed_algorithms = [item for item in server.allowed_algorithms
-                                     if item.alg in (-7, -8, -257)]
-        server.timeout = TTL * 1000
         with self.store.locked() as state:
             # Short lifetimes and bounded state prevent unbounded anonymous disk use.
             state['ceremonies'] = {k: v for k, v in state['ceremonies'].items()
@@ -237,14 +233,25 @@ class Passkeys:
             own = [v for v in state['credentials'].values()
                    if v['user'] == user and v.get('binding') == binding]
             if op == 'list':
-                return {'credentials': [metadata(v) for v in own]}
-            if op == 'delete':
+                return {'credentials': [dict(metadata(v), usable_here=rp is not None and same_rp(v['rp'], rp)) for v in own]}
+            if op in ('delete', 'rename'):
                 key = request.get('id')
                 require(isinstance(key, str) and KEY_RE.fullmatch(key))
                 entry = state['credentials'].get(key)
                 require(entry is not None and entry['user'] == user and entry.get('binding') == binding)
+                if op == 'rename':
+                    name = request.get('description')
+                    require(isinstance(name, str) and 1 <= len(name.strip()) <= 64
+                            and not any(ord(c) < 32 or ord(c) == 127 for c in name))
+                    entry['description'] = name.strip()
+                    return metadata(entry)
                 del state['credentials'][key]
                 return {'removed': True}
+            server = Fido2Server({'id': rp['id'], 'name': rp['name']},
+                                 attestation='none', verify_origin=lambda value: value == rp['origin'])
+            server.allowed_algorithms = [item for item in server.allowed_algorithms
+                                         if item.alg in (-7, -8, -257)]
+            server.timeout = TTL * 1000
             if op == 'login_finish':
                 self.rate(state, request.get('client', ''), op, now)
             if op in ('login_begin', 'register_begin'):

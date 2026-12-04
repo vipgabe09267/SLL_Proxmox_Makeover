@@ -5,26 +5,23 @@ set -euo pipefail
 
 main() {
     local stage_only=false
-    case "${1:-}" in
-        '') ;;
-        --stage-only) stage_only=true ;;
-        --help|-h)
-            printf '%s\n' 'Install Proxmox Makeover 0.1-beta on PVE 9.' \
-                'Run as root over SSH. Close Proxmox consoles and wait for tasks first.' \
-                'Use --stage-only to download and prepare without activating.'
-            return ;;
-        *) printf 'Unknown option: %s\n' "$1" >&2; return 2 ;;
-    esac
-    if (( $# > 1 )); then
-        printf '%s\n' 'Only --stage-only or --help is accepted.' >&2
-        return 2
-    fi
+    local -a preset=()
+    for option in "$@"; do
+        case "$option" in
+            --stage-only) stage_only=true ;;
+            --southland) preset=(--southland) ;;
+            --help|-h) printf '%s\n' 'Install Makeover on PVE 9 over SSH. Default: keep the native appearance.' \
+                '--southland: start a new install with Southland Labs branding.' \
+                '--stage-only: prepare files without activating.'; return ;;
+            *) printf 'Unknown option: %s\n' "$option" >&2; return 2 ;;
+        esac
+    done
     if (( EUID != 0 )); then
         printf '%s\n' 'Run this installer as root on the Proxmox host.' >&2
         return 1
     fi
     local command
-    for command in curl sha256sum mktemp tar python3 dpkg-query apt-get; do
+    for command in curl sha256sum mktemp openssl python3 dpkg-query apt-get; do
         command -v "$command" >/dev/null || {
             printf 'Required host command is missing: %s\n' "$command" >&2
             return 1
@@ -45,13 +42,21 @@ main() {
     work_dir=$(mktemp -d /tmp/proxmox-makeover.XXXXXXXX)
     # Expand the generated private path now; the trap outlives main's locals.
     trap "rm -rf -- '$work_dir'" EXIT
-    local archive=proxmox-makeover-0.1-beta.tar.gz
-    local release=https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.1-beta
+    local archive=proxmox-makeover-0.2-beta.tar.gz
+    local release=https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.2-beta
     local -a fetch=(curl --fail --silent --show-error --location --proto '=https'
         --proto-redir '=https' --tlsv1.2 --retry 2 --connect-timeout 10 --max-time 180)
-    printf '%s\n' 'Downloading Proxmox Makeover 0.1-beta...'
+    printf '%s\n' 'Downloading Proxmox Makeover 0.2-beta...'
     "${fetch[@]}" --max-filesize 16777216 "$release/$archive" -o "$work_dir/$archive"
     "${fetch[@]}" --max-filesize 4096 "$release/SHA256SUMS" -o "$work_dir/SHA256SUMS"
+    "${fetch[@]}" --max-filesize 128 "$release/SHA256SUMS.sig" -o "$work_dir/SHA256SUMS.sig"
+    cat > "$work_dir/release.pub" <<'KEY'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA4HqVKVP3VHjK9UK5TzOo8ThtjcIr1htoj/qifHvc2fY=
+-----END PUBLIC KEY-----
+KEY
+    openssl pkeyutl -verify -pubin -inkey "$work_dir/release.pub" -rawin \
+        -in "$work_dir/SHA256SUMS" -sigfile "$work_dir/SHA256SUMS.sig"
     local checksum expected_hash expected_archive extra
     checksum=$(< "$work_dir/SHA256SUMS")
     [[ "$checksum" != *$'\n'* ]] || {
@@ -109,9 +114,10 @@ PY
     fi
 
     # Stage a retained local copy, so recovery never depends on this temp tree.
-    bash "$source/install.sh"
-    if [[ "$stage_only" == false ]]; then
-        python3 "$source/scripts/lifecycle.py" activate
+    if [[ "$stage_only" == true ]]; then
+        bash "$source/install.sh" "${preset[@]}"
+    else
+        bash "$source/install.sh" "${preset[@]}" --retain --activate
         printf '%s\n' 'Installed. Refresh Proxmox and open Proxmox Makeover in the header.'
     fi
 }

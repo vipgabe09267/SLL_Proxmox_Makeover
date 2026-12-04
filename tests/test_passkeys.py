@@ -93,7 +93,7 @@ class PasskeysTest(unittest.TestCase):
         self.temp.cleanup()
 
     def call(self, op, **kwargs):
-        if op in ('list', 'delete', 'register_begin', 'register_finish'):
+        if op in ('list', 'rename', 'delete', 'register_begin', 'register_finish'):
             kwargs.setdefault('binding', BINDING)
         return self.app.dispatch({'op': op, 'rp': RP, 'client': '127.0.0.1', **kwargs})
 
@@ -118,6 +118,20 @@ class PasskeysTest(unittest.TestCase):
         self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(self.path / 'state.json').st_mode & 0o777, 0o600)
         self.assertNotIn('PRIVATE', (self.path / 'state.json').read_text())
+
+    def test_origin_change_inventory_and_owned_rename(self):
+        entry = self.enroll()
+        with self.assertRaises(keys.Rejected):
+            self.call('rename', user='bob@pve', id=entry['id'], description='Work')
+        self.call('rename', user='alice@pve', id=entry['id'], description='Work')
+        self.assertEqual(self.login(), LOGIN)
+        current = self.call('list', user='alice@pve')['credentials'][0]
+        self.assertTrue(current['usable_here'])
+        new = self.app.dispatch(dict(LOGIN, op='list', rp=dict(RP, origin='https://other.'+RP['id'])))
+        self.assertEqual(new['credentials'][0]['description'], 'Work')
+        self.assertFalse(new['credentials'][0]['usable_here'])
+        self.assertFalse(self.app.dispatch(dict(LOGIN, op='list', rp=None))['credentials'][0]['usable_here'])
+        self.assertTrue(self.app.dispatch(dict(LOGIN, op='delete', rp=None, id=entry['id']))['removed'])
 
     def test_real_ed25519_and_rsa_registration_and_login(self):
         for algorithm in (-8, -257):

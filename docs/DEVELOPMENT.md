@@ -122,3 +122,9 @@ Pushes and pull requests to `main` run the isolated checks. A `v*` tag reruns
 those checks, verifies that the tag matches `VERSION`, builds the deterministic
 archive and checksum, and publishes a beta prerelease. Only the publishing job
 has repository write permission. No self-hosted production runner is used.
+
+## v0.2 release qualification
+
+Use a disposable PVE 9.3.1 VM with fictional accounts and an HTTPS origin dedicated to testing. Confirm native password login on the clean node, after installation, after upgrade, after rollback and after local uninstall. Enroll a resident key on v0.1, exercise it on both versions and after rollback. Test Apply, package import, history restore, and a disabled update-protection preference.
+
+The release workflow verifies an offline Ed25519 signature on the deterministic checksum file. After qualifying the exact archive, sign SHA256SUMS with the maintainer key using OpenSSL pkeyutl -sign -rawin. Store the base64 detached signature in qualification/<version>.sig outside the archive. The matching public key is in bootstrap.sh. The private key stays outside the checkout and GitHub Actions. Any subsequent archive change requires fresh qualification and a new signature.

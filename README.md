@@ -16,17 +16,19 @@ Run as **root over SSH** on a **Proxmox VE 9** node. Close Proxmox consoles and
 wait for running tasks to finish first.
 
 ```sh
-bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://raw.githubusercontent.com/vipgabe09267/SLL_Proxmox_Makeover/v0.1-beta/bootstrap.sh | bash'
+bash -o pipefail -c 'curl -fsSL --proto =https --proto-redir =https https://raw.githubusercontent.com/vipgabe09267/SLL_Proxmox_Makeover/v0.2-beta/bootstrap.sh | bash'
 ```
 
-The installer downloads `v0.1-beta`, checks its SHA-256 checksum, installs missing
+Fresh installations keep the native Proxmox appearance. To start with the Southland Labs preset, pass `--southland` to the bootstrap (`bash -s -- --southland` in place of the final `bash`). Existing settings take precedence.
+
+The installer downloads `v0.2-beta`, verifies the Ed25519 signature on its checksum and checks the archive SHA-256, installs missing
 prerequisites from your configured APT repositories, and activates Makeover.
 Activation briefly restarts `pvedaemon` and `pveproxy`. It refuses to interrupt
 active Proxmox tasks or consoles. It does not reboot the host or guests.
 
 Refresh Proxmox, then click **Proxmox Makeover** in the header.
 
-For manual installation, extract the [release](https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/tag/v0.1-beta)
+For manual installation, extract the [release](https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/tag/v0.2-beta)
 and run `bash install.sh`. This stages a local copy and prints the activation
 command. Use `bash install.sh --activate` to install and activate together.
 The installer reports any missing prerequisites before activation.
@@ -46,7 +48,9 @@ An installation adopted from the older Southland foundation restores that founda
 
 ## Customize
 
-- Set your company name, HTTPS website, logo and favicon.
+- Choose native appearance, branding with the native PVE theme, or a custom palette.
+- Set the company, project and product labels, logo and favicon. Leave the website empty to remove the custom logo link.
+- Under **Import, export and history**, export a saved appearance, or preview an import or earlier snapshot. Apply saves the preview. The destination keeps its update-protection setting.
 - Choose separate login and dashboard fonts: Default, System sans, DM Sans,
   Oxanium, Georgia or Monospace. Bundled fonts stay local.
 - Drag the color wheel or enter exact hex colors.
@@ -79,7 +83,7 @@ The per-user **Use passkeys for 2FA** switch controls their role:
 
 Changing the setting requires your current password, including for root.
 Native two-factor keys and login passkeys are separate registrations; enroll
-the required type once. Both lists have a **Remove** action. Switching the role
+the required type once. Both lists have a **Remove** action. Removing a login key requires your current password. Login keys can be renamed. Keys registered at a previous origin remain listed for removal. Switching the role
 retains registrations and preserves other factors and required realm policy.
 
 Login passkeys are **node-local**. Install and enroll separately on each node;
@@ -89,6 +93,8 @@ invalidates existing login passkeys. Keep password/MFA recovery access.
 See [passkey recovery](docs/PASSKEY-RECOVERY.md).
 
 ## Updates and recovery
+
+The Updates tab shows the installed versions, current drift and the last automatic check. Use the local `proxmox-makeover cleanup` command to list unreferenced installation history, then add `--apply` to remove it.
 
 Update protection reapplies your saved appearance to the current vendor files
 after package changes. Turn it off in Makeover to apply changes manually.
@@ -104,11 +110,11 @@ proxmox-makeover rollback --activate
 Temporary native appearance: add `/?sls-branding=off&mobile=0` to your Proxmox
 hostname. Native authentication remains required.
 
-**Beta scope:** PVE 9, checked on `pve-manager` 9.2.25 and 9.2.26. PVE 8/10,
+**Beta scope:** PVE 9, v0.2 targets `pve-manager` 9.3.1. The previous beta was qualified on 9.2.25 and 9.2.26. PVE 8/10,
 nonlocal primary-login realms and the separate native mobile app are outside
 this release's validated scope.
 
-[Security](SECURITY.md) · [Testing](docs/DEVELOPMENT.md) · [Release verification](docs/RELEASE-AUDIT.md)
+[Security](SECURITY.md) · [Testing](docs/DEVELOPMENT.md) · [v0.2 qualification](https://github.com/vipgabe09267/SLL_Proxmox_Makeover/blob/v0.2-beta/qualification/0.2-beta.md) · [v0.1 verification](docs/RELEASE-AUDIT.md)
 
 ## License
 

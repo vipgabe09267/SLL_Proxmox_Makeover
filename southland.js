@@ -7,7 +7,9 @@
         document.documentElement.classList.remove('sls-brand');
         return;
     }
-    document.documentElement.classList.add('sls-brand');
+    if (window.SLLMakeoverConfig?.appearance_mode === 'native') return;
+    const follow = window.SLLMakeoverConfig?.appearance_mode === 'follow';
+    document.documentElement.classList.add(follow ? 'sls-follow' : 'sls-brand');
     if (!window.Ext || !window.PVE) return;
     const config = window.SLLMakeoverConfig || {};
     const fontFamilies = Object.freeze({
@@ -23,7 +25,7 @@
     const companyName = config.company_name || 'Southland Labs';
     const projectName = config.project_name || 'Proxmox Makeover';
     const productLabel = config.product_label || 'Proxmox VE';
-    const websiteUrl = config.website_url || 'https://southlandlabs.dev/';
+    const websiteUrl = config.website_url ?? 'https://southlandlabs.dev/';
     const encode = value => Ext.String.htmlEncode(String(value ?? ''));
     const encodeAttribute = value => encode(value).replace(/`/g, '&#96;');
     document.title = config.page_title || ((window.Proxmox?.NodeName || 'Infrastructure') +
@@ -38,7 +40,7 @@
         .reduce((sum, value, i) => sum + value * [.2126, .7152, .0722][i], 0);
     const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + .05) / (Math.min(luminance(a), luminance(b)) + .05);
     const readable = (foreground, background) => contrast(foreground, background) >= 4.5 ? foreground :
-        (contrast('#111512', background) >= contrast('#ffffff', background) ? '#111512' : '#ffffff');
+        (contrast('#000000', background) >= contrast('#ffffff', background) ? '#000000' : '#ffffff');
     const mix = (a, b, weight) => '#' + rgb(a).map((value, i) => Math.round((value * (1 - weight) + rgb(b)[i] * weight) * 255).toString(16).padStart(2, '0')).join('');
     const selected = mix(colors.surface, colors.accent, .2);
     const hover = mix(colors.surface, colors.accent, .12);
@@ -60,10 +62,12 @@
         '--pwt-gauge-default': colors.accent, '--pwt-gauge-back': colors.border,
         '--pwt-chart-primary': colors.accent, '--pwt-chart-grid-stroke': colors.border,
     };
-    for (const [name, value] of Object.entries(variables)) document.documentElement.style.setProperty(name, value);
-    document.documentElement.style.colorScheme = luminance(colors.background) > .4 ? 'light' : 'dark';
+    if (!follow) {
+        for (const [name, value] of Object.entries(variables)) document.documentElement.style.setProperty(name, value);
+        document.documentElement.style.colorScheme = luminance(colors.background) > .4 ? 'light' : 'dark';
+    }
     const themeColor = document.querySelector('meta[name="theme-color"]');
-    if (themeColor && /^#[0-9a-f]{6}$/i.test(config.colors?.background || '')) {
+    if (!follow && themeColor && /^#[0-9a-f]{6}$/i.test(config.colors?.background || '')) {
         themeColor.content = config.colors.background;
     }
     const asset = '/pve2/images/';
@@ -96,7 +100,7 @@
             width: 204,
             height: 76,
             alt: companyName + ' - ' + productLabel,
-            autoEl: { tag: 'a', href: websiteUrl, target: '_blank', rel: 'noopener noreferrer' },
+            autoEl: websiteUrl ? { tag: 'a', href: websiteUrl, target: '_blank', rel: 'noopener noreferrer' } : { tag: 'span' },
             initComponent: function () {
                 this.prefix = '';
                 this.src = logoUrl;
@@ -150,10 +154,10 @@
             delete form.buttons;
             items.unshift({ xtype: 'component', html:
                 '<div class="sls-login-intro">' +
-                '<a href="' + encodeAttribute(websiteUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="' +
-                encodeAttribute(companyName) + ' website">' +
+                (websiteUrl ? '<a href="' + encodeAttribute(websiteUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="' +
+                encodeAttribute(companyName) + ' website">' : '') +
                 '<img class="sls-login-logo" src="' + logoUrl + '" width="384" height="144" alt="' +
-                encodeAttribute(productLabel + ' - ' + companyName) + '"></a>' +
+                encodeAttribute(productLabel + ' - ' + companyName) + '">' + (websiteUrl ? '</a>' : '') +
                 '<div class="sls-eyebrow">' + encode(config.login_eyebrow || 'Infrastructure console') + '</div>' +
                 '<h1>' + encode(config.login_heading || 'Welcome back.') + '</h1>' +
                 '<p>' + encode(config.login_subtitle || 'Sign in to manage your infrastructure.') + '</p></div>' });

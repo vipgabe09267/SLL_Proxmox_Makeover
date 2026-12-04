@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='.passkeys-browser-', dir=SOURCE) as dir
             if request.get('rp', RP) != RP:
                 raise ValueError('invalid test RP')
             request['rp'] = RP
-            if request.get('op') in ('list', 'delete', 'register_begin', 'register_finish'):
+            if request.get('op') in ('list', 'delete', 'rename', 'register_begin', 'register_finish'):
                 request.setdefault('binding', 'a' * 64)  # fictional server account generation
             result = {'id': identifier, 'data': app.dispatch(request)}
         except Exception:

@@ -70,3 +70,9 @@ Installer upgrades, uninstall and rollback never purge this credential directory
 Manual deletion is an explicit root recovery decision, not a normal uninstall
 step. Re-enrollment after removal requires the native session, CSRF token and
 fresh password check again.
+
+In v0.2, the key manager distinguishes registrations valid at the configured origin.
+You can rename or remove an obsolete key. Primary key removal requires your
+current local-account password, including for root. Removing the last enabled
+native security key returns the account to alternative mode subject to other
+native verification requirements.

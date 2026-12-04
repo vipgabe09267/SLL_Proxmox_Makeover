@@ -1,6 +1,6 @@
 /* Keep the editor native. Only the sample preview requires presentation styles. */
-@font-face { font-family: "SLL DM Sans"; src: url('/pve2/css/sls-dm-sans.ttf?v=0.1-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
-@font-face { font-family: "SLL Oxanium"; src: url('/pve2/css/sls-oxanium.ttf?v=0.1-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "SLL DM Sans"; src: url('/pve2/css/sls-dm-sans.ttf?v=0.2-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "SLL Oxanium"; src: url('/pve2/css/sls-oxanium.ttf?v=0.2-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
 .sll-makeover-window { border-radius: 4px !important; }
 .sll-makeover-launch {
     background: var(--sls-accent, #d5b98c) !important;
@@ -186,3 +186,5 @@
     .pm-sample-login { padding: 10px; }
     .pm-sample-card { padding: 12px; }
 }
+
+.pm-native-sample { padding: 16px; min-height: 160px; }

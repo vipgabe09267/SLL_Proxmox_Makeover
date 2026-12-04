@@ -5,7 +5,7 @@ use warnings;
 use Compress::Zlib qw(crc32);
 use B ();
 use Digest::SHA qw(sha256_hex);
-use Fcntl qw(:flock O_RDONLY O_WRONLY O_CREAT O_NOFOLLOW);
+use Fcntl qw(:flock O_RDONLY O_WRONLY O_CREAT O_NOFOLLOW O_RDWR S_ISREG);
 use File::Basename qw(dirname basename);
 use File::Path qw(make_path remove_tree);
 use File::Temp qw(tempfile tempdir);
@@ -35,7 +35,7 @@ my $UPLOAD_CHUNK = 192 * 1024;
 my $UPLOAD_MAX = 3 * 1024 * 1024;
 my $JSON = JSON::PP->new->utf8->canonical->allow_nonref(0)->max_depth(20);
 my $DEFAULT = {
-    schema_version => 2, update_safe => JSON::PP::true,
+    schema_version => 2, appearance_mode => 'branded', update_safe => JSON::PP::true,
     company_name => 'Southland Labs', project_name => 'Proxmox Makeover',
     product_label => 'Proxmox VE',
     page_title => 'Infrastructure - Southland Labs | Proxmox VE',
@@ -75,6 +75,7 @@ sub validate_url {
     my ($value) = @_;
     die "missing website_url\n" if !defined($value) || ref($value) || length($value) > 512;
     die "website_url contains whitespace or control characters\n" if $value =~ /[\s\x00-\x1f\x7f\\]/;
+    return '' if $value eq '';
     my $uri = URI->new($value);
     die "website_url must be an HTTPS URL\n" if lc($uri->scheme // '') ne 'https';
     die "website_url must include a hostname\n" if !defined($uri->host) || $uri->host !~ /\A[a-z0-9.-]+\z/i;
@@ -92,7 +93,7 @@ sub validate_boolean {
 sub validate_config {
     my ($candidate, $stored) = @_;
     die "configuration must be an object\n" if ref($candidate) ne 'HASH';
-    my %allowed = map { $_ => 1 } ('schema_version', @TEXT_KEYS, 'website_url', 'show_storage_panel', 'update_safe', 'colors', 'fonts');
+    my %allowed = map { $_ => 1 } ('schema_version', 'appearance_mode', @TEXT_KEYS, 'website_url', 'show_storage_panel', 'update_safe', 'colors', 'fonts');
     die "unknown configuration field '$_'\n" for grep { !$allowed{$_} } keys %$candidate;
     my $schema = $candidate->{schema_version};
     die "unsupported schema_version\n" if !defined($schema) || ref($schema)
@@ -102,6 +103,9 @@ sub validate_config {
     die "schema 1 cannot contain fonts\n" if $schema == 1 && exists($candidate->{fonts});
     my $clean = clone_default();
     $clean->{$_} = validate_text($_, $candidate->{$_}) for @TEXT_KEYS;
+    my $mode = $candidate->{appearance_mode} // 'branded';
+    die "invalid appearance mode\n" if ref($mode) || $mode !~ /\A(?:branded|native|follow)\z/;
+    $clean->{appearance_mode} = $mode;
     $clean->{website_url} = validate_url($candidate->{website_url});
     $clean->{show_storage_panel} = validate_boolean('show_storage_panel', $candidate->{show_storage_panel});
     $clean->{update_safe} = $schema == 1 ? JSON::PP::true : validate_boolean('update_safe', $candidate->{update_safe});
@@ -314,18 +318,33 @@ sub asset_path {
     return $path;
 }
 sub managed_path { return $_[0] eq 'config' ? $CONFIG : asset_path($_[0]); }
+# Files installed by the transaction writer are atomically replaced. Bound the
+# metadata cache to the two fixed asset paths in each worker process.
+my %asset_cache;
+sub stored_asset_metadata {
+    my ($kind) = @_;
+    my $path = asset_path($kind);
+    assert_no_symlink($path);
+    my @st = Time::HiRes::stat($path);
+    die "missing artwork" unless @st && S_ISREG($st[2]);
+    my $key = join(':', @st[0,1,7,9,10]);
+    if (!$asset_cache{$kind} || $key ne $asset_cache{$kind}->{key}) {
+        $asset_cache{$kind} = {key => $key, value => png_metadata(read_fixed($path, $UPLOAD_MAX), $kind, 0)};
+    }
+    return $asset_cache{$kind}->{value};
+}
 sub state_payload {
     my $config = read_config();
     my $assets = {};
     for my $kind (qw(logo favicon)) {
-        $assets->{$kind} = png_metadata(read_fixed(asset_path($kind), 3 * 1024 * 1024), $kind, 0);
+        $assets->{$kind} = stored_asset_metadata($kind);
     }
     my $rpcenv = PVE::RPCEnvironment::get();
     my $can_modify = $rpcenv->check($rpcenv->get_user(), '/', ['Sys.Modify'], 1);
     return {
-        config => $config, assets => $assets, version => '0.1-beta',
+        config => $config, assets => $assets, version => '0.2-beta',
         can_modify => $can_modify ? JSON::PP::true : JSON::PP::false,
-        font_selection => JSON::PP::true,
+        font_selection => JSON::PP::true, appearance_tools => JSON::PP::true,
         revision => sha256_hex($JSON->encode($config) . $assets->{logo}->{sha256} . $assets->{favicon}->{sha256}),
     };
 }
@@ -565,13 +584,10 @@ sub stage_upload {
         raise('Makeover settings changed since upload started. Reload before staging artwork.', code => 409)
             if state_payload()->{revision} ne $param->{expected_revision};
         die "upload staging byte quota reached\n" if $bytes + length($chunk) > 32 * 1024 * 1024;
-        my $old = defined($id) ? read_fixed(upload_path($id) . '/data.png', $UPLOAD_MAX) : '';
-        die "upload staging length mismatch; stage the PNG again\n" if defined($metadata) && length($old) != $metadata->{received};
-        my $data = $old . $chunk;
-        die "upload chunk exceeds declared total_size\n" if length($data) > $param->{total_size};
-        my $complete = length($data) == $param->{total_size};
+        my $received = ($metadata ? $metadata->{received} : 0) + length($chunk);
+        die "upload chunk exceeds declared total_size\n" if $received > $param->{total_size};
+        my $complete = $received == $param->{total_size};
         die "upload requires more than 32 chunks\n" if !$complete && $param->{index} == 31;
-        my $png = $complete ? png_metadata($data, $kind, 1) : undef;
         if (!defined($id)) {
             for (1 .. 4) {
                 $id = new_upload_id();
@@ -584,14 +600,34 @@ sub stage_upload {
                 total_size => 0 + $param->{total_size}, received => 0, next_index => 0,
                 created_at => upload_now(), complete => JSON::PP::false, sha256 => undef};
         }
-        $metadata->{received} = length($data);
+        my $path = upload_path($id);
+        my $file = untaint_managed_path("$path/data.png");
+        sysopen(my $fh, $file, O_RDWR | O_CREAT | O_NOFOLLOW, 0600) or die "open staged image: $!";
+        my @info = stat($fh);
+        die "unsafe staged image" unless -f $fh && $info[3] == 1 && $info[4] == 0 && ($info[2] & 0777) == 0600;
+        my ($offset) = "$metadata->{received}" =~ /\A([0-9]{1,7})\z/;
+        die "invalid staged image offset" unless defined($offset) && $offset <= $UPLOAD_MAX;
+        die "incomplete staged image" if $info[7] < $offset;
+        truncate($fh, $offset) or die "truncate incomplete chunk: $!" if $info[7] > $offset;
+        seek($fh, $offset, 0) or die "seek staged image: $!";
+        print {$fh} $chunk or die "write staged image: $!";
+        $fh->flush() && $fh->sync() or die "sync staged image: $!";
+        close($fh) or die "close staged image: $!";
+        my $png;
+        if ($complete) {
+            $png = eval { png_metadata(read_fixed($file, $UPLOAD_MAX), $kind, 1) };
+            if (!$png) {
+                my $error = $@;
+                truncate($file, $offset) or die "cannot restore upload offset: $!";
+                die $error;
+            }
+        }
+        $metadata->{received} = $received;
         $metadata->{next_index} = 1 + $param->{index};
         $metadata->{complete} = $complete ? JSON::PP::true : JSON::PP::false;
         $metadata->{sha256} = $complete ? $png->{sha256} : undef;
-        my $path = upload_path($id);
-        atomic_write("$path/data.png", $data, 0600);
         atomic_write("$path/metadata.json", $JSON->encode($metadata), 0600);
-        return {upload_id => $id, complete => $metadata->{complete}, received => length($data),
+        return {upload_id => $id, complete => $metadata->{complete}, received => $received,
             total_size => $metadata->{total_size}, next_index => $metadata->{next_index}};
     });
 }
@@ -685,6 +721,70 @@ sub decode_asset {
     png_metadata($bytes, $kind, 1);
     return $bytes;
 }
+my $backup_pattern = qr/\A(\d{8}T\d{6}Z-\d{6}-[A-Za-z0-9_-]{1,32})\z/;
+sub appearance_package {
+    my ($id) = @_;
+    my ($config, %images);
+    if ($id eq 'current') {
+        $config = read_config();
+        $images{$_} = read_fixed(asset_path($_), $UPLOAD_MAX) for qw(logo favicon);
+    } else {
+        die "invalid appearance backup" unless $id =~ $backup_pattern;
+        my $root = untaint_managed_path("$STATE/backups/$1");
+        my $manifest = $JSON->decode(read_fixed("$root/manifest.json", 8192));
+        for my $name (qw(config.json logo.png favicon.png)) {
+            my $bytes = read_fixed("$root/$name", $name eq 'config.json' ? 131072 : $UPLOAD_MAX);
+            die "appearance backup integrity check failed" unless sha256_hex($bytes) eq ($manifest->{files}->{$name} // '');
+            if ($name eq 'config.json') { $config = validate_config($JSON->decode($bytes), 1); }
+            else { $images{$name eq 'logo.png' ? 'logo' : 'favicon'} = $bytes; }
+        }
+    }
+    return {format => 'proxmox-makeover-appearance/1', config => $config,
+        artwork => {map { $_ => encode_base64($images{$_}, '') } qw(logo favicon)}};
+}
+__PACKAGE__->register_method({
+    name => 'appearance_package', path => 'appearance-package', method => 'GET', protected => 1,
+    permissions => {check => ['perm', '/', ['Sys.Modify']]},
+    parameters => {additionalProperties => 0, properties => {id => {type => 'string', maxLength => 64}}},
+    description => 'Read an appearance-only package for preview.', returns => {type => 'object'},
+    code => sub { my ($p) = @_; require_interactive_user(); return with_lock(sub { appearance_package($p->{id}) }); },
+});
+__PACKAGE__->register_method({
+    name => 'history', path => 'history', method => 'GET', protected => 1,
+    permissions => {check => ['perm', '/', ['Sys.Modify']]},
+    parameters => {additionalProperties => 0, properties => {}}, returns => {type => 'array'},
+    description => 'List retained appearance snapshots, newest first.',
+    code => sub { require_interactive_user(); return with_lock(sub {
+        my $root = "$STATE/backups"; assert_no_symlink($root); return [] unless -d $root;
+        opendir(my $dh, $root) or die "cannot read appearance history";
+        my @ids = reverse sort grep { /$backup_pattern/ } readdir($dh); closedir($dh);
+        return \@ids;
+    }); },
+});
+__PACKAGE__->register_method({
+    name => 'health', path => 'health', method => 'GET', protected => 1,
+    permissions => {check => ['perm', '/', ['Sys.Audit']]},
+    parameters => {additionalProperties => 0, properties => {}}, returns => {type => 'object'},
+    description => 'Inspect installed appearance and the last automatic repair attempt.',
+    code => sub { require_interactive_user(); return with_lock(sub {
+        my ($output, $pve) = ('', '');
+        my $appearance = eval {
+            PVE::Tools::run_command([checked_helper(), '--lock-held', '--dry-run'], timeout => 30,
+                outfunc => sub { $output .= $_[0] if length($output) < 65536; });
+            $JSON->decode($output)->{status};
+        } // 'check failed';
+        PVE::Tools::run_command(['/usr/bin/dpkg-query', '-W', '-f=${Version}', 'pve-manager'], timeout => 5,
+            outfunc => sub { $pve .= $_[0]; });
+        my $watcher = 'unknown';
+        eval {
+            PVE::Tools::run_command(['/usr/bin/systemctl', 'show', '--property=ActiveState', '--value', 'sls-proxmox-branding.path'], timeout => 5,
+                outfunc => sub { $watcher = $_[0] if $_[0] =~ /\A[a-z-]{1,32}\z/; });
+        };
+        my $path = dirname($LOCK) . '/last-automatic.json';
+        return {appearance => $appearance, watcher => $watcher, pve => $pve, version => '0.2-beta',
+            last => -e $path ? $JSON->decode(read_fixed($path, 2048)) : undef};
+    }); },
+});
 my $REVISION_SCHEMA = {type => 'string', pattern => '^[0-9a-f]{64}$', minLength => 64, maxLength => 64};
 __PACKAGE__->register_method({
     name => 'index', path => '', method => 'GET', protected => 1,
@@ -692,7 +792,7 @@ __PACKAGE__->register_method({
     description => 'Directory index for Proxmox Makeover by Southland Labs.',
     parameters => {additionalProperties => 0, properties => {}},
     returns => {type => 'array', items => {type => 'object', properties => {subdir => {type => 'string'}}}, links => [{rel => 'child', href => '{subdir}'}]},
-    code => sub { require_interactive_user(); return [{subdir => 'config'}, {subdir => 'asset'}, {subdir => 'upload'}, {subdir => 'apply'}]; },
+    code => sub { require_interactive_user(); return [{subdir => 'config'}, {subdir => 'asset'}, {subdir => 'upload'}, {subdir => 'apply'}, map { {subdir => $_} } qw(appearance-package history health)]; },
 });
 __PACKAGE__->register_method({
     name => 'get_config', path => 'config', method => 'GET', protected => 1,

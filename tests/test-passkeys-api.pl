@@ -18,6 +18,7 @@ our $USER_CONFIG = {users => {'alice@pve' => {enable => 1, expire => 0, keys => 
 our ($NATIVE_WRITES, $NATIVE_UPDATES, $NATIVE_UPDATE_FAIL, $NATIVE_SERIALIZE_FAIL, $NATIVE_WRITE_FAIL, $NATIVE_WRITE_FAIL_AFTER) = (0) x 6;
 our ($MODE_LOCK_HOOK, $MFA_HOOK);
 our $CORE_KEY_COUNT = 0;
+our $CORE_KEY_USABLE = 1;
 our $USER = 'alice@pve';
 our $CREDENTIALS = {ticket => 'full:alice@pve', token => 'csrf:alice@pve'};
 our $DC = {webauthn => {id => 'pve.example.test', origin => 'https://pve.example.test', rp => 'Fixture PVE'}};
@@ -153,7 +154,7 @@ BEGIN {
         return $opts{outfunc}->('not JSON') if $main::MALFORMED;
         return $opts{outfunc}->('x' x 131073) if $main::OVERSIZED;
         my $op = $request->{op};
-        my $result = $op eq 'status' ? {supported => 1} : $op eq 'list' ? {credentials => [map { {id => 'e' x 64} } 1 .. $main::CORE_KEY_COUNT]} :
+        my $result = $op eq 'status' ? {supported => 1} : $op eq 'list' ? {credentials => [map { {id => 'e' x 64, usable_here => $main::CORE_KEY_USABLE ? JSON::PP::true : JSON::PP::false} } 1 .. $main::CORE_KEY_COUNT]} :
             $op eq 'register_begin' ? {ceremony => 'a' x 32, publicKey => {challenge => 'fixture'}} :
             $op eq 'register_finish' ? {id => 'b' x 64, description => 'Device'} :
             $op eq 'login_begin' ? {ceremony => 'c' x 32, nonce => 'n' x 43, publicKey => {challenge => 'fixture'}} :
@@ -200,7 +201,7 @@ for my $name (sort keys %METHODS) {
     is($METHODS{$name}->{parameters}->{additionalProperties}, 0, "$name rejects unknown request fields");
 }
 my $status = call_api('status');
-is($status->{version}, '0.1-beta', 'public status version');
+is($status->{version}, '0.2-beta', 'public status version');
 ok($status->{secondary_removal}, 'resident backend advertises protected secondary-removal support');
 ok($status->{per_user_mode}, 'resident backend advertises actual per-user mode enforcement');
 ok($status->{supported} && $status->{primary_passkeys}, 'public capability status');
@@ -268,7 +269,8 @@ call_api('register_begin', {password => 'fixture-password', description => 'Root
 is_deeply($PASSWORD_CHECKS[-1], ['pam', 'root'], 'root enrollment also requires fresh native primary password');
 logged_in('alice@pve');
 call_api('register_finish', {ceremony => 'a' x 32, response => $assertion});
-call_api('delete', {id => 'b' x 64});
+like(error_from(sub { call_api('delete', {id => 'b' x 64}) }), qr/401/, 'revocation requires fresh proof');
+call_api('delete', {id => 'b' x 64, password => 'fixture-password'});
 is($COMMANDS[-1]->{user}, 'alice@pve', 'deletion bound to current authenticated user');
 is($COMMANDS[-1]->{binding}, PVE::API2::SLLPasskeys::account_binding('alice@pve'), 'credential deletion is scoped to the fresh native account generation');
 like(error_from(sub { call_api('delete', {id => '../../etc/pve'}) }), qr/invalid passkey id/, 'credential path traversal rejected');
@@ -289,6 +291,13 @@ like(error_from(sub { call_api('delete', {id => '../../etc/pve'}) }), qr/invalid
     my $state = call_api('get_mode');
     is($state->{mode}, 'alternative', 'no enabled native passkey factor means the persisted default alternative role');
     ok($state->{can_change} && $state->{primary_ready} && $state->{primary_key_count} == 1, 'role status reports current-node primary readiness and own permission');
+    {
+        local $CORE_KEY_USABLE = 0;
+        my $unavailable = call_api('get_mode');
+        is($unavailable->{primary_key_count}, 1, 'a key for a former RP remains counted as registered');
+        is($unavailable->{usable_primary_key_count}, 0, 'that key is unavailable here');
+        ok(!$unavailable->{primary_ready}, 'a key at a former RP cannot advertise sign-in readiness');
+    }
     ok($state->{other_factors_enabled}, 'role status discloses separate native factors');
     unlike(JSON::PP->new->encode($state), qr/other-native-key|other\@pve|A{86}/, 'role response exposes no other user or account-generation material');
     { local $CREDENTIALS = {ticket => 'full:alice@pve', token => 'invalid'};

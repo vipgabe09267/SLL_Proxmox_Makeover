@@ -85,6 +85,23 @@ const family = { default: 'Segoe UI', system: 'Segoe UI', 'dm-sans': 'SLL DM San
             await context.close();
         } finally { await fixture.close(); }
 
+        const followFixture = await startFixture({config: {appearance_mode: 'follow', fonts: {login: 'serif', dashboard: 'monospace'}}});
+        try {
+            const {context, page} = await open(followFixture, '/login');
+            await page.locator('.sls-login-intro h1').waitFor();
+            const sample = async () => page.locator('.sls-login-intro h1').evaluate(el => getComputedStyle(el).color);
+            await page.addStyleTag({content: ':root { --pwt-text-color: #152233; --pwt-panel-background: #ffffff; }'});
+            assert.equal(await sample(), 'rgb(21, 34, 51)', 'branded login follows light theme text');
+            await page.addStyleTag({content: ':root { --pwt-text-color: #eef1f5; --pwt-panel-background: #222222; }'});
+            assert.equal(await sample(), 'rgb(238, 241, 245)', 'login tracks a native theme change without reload');
+            assert.match(await page.locator('.sls-login-window input.x-form-text').first().evaluate(el => getComputedStyle(el).fontFamily), /Georgia/);
+            await page.goto(followFixture.url + '/');
+            await page.waitForFunction(() => Ext.ComponentQuery.query('sllMakeoverWindow')[0]?.ready);
+            await page.addStyleTag({content: ':root { --pwt-text-color: #152233; --pwt-panel-background: #ffffff; }'});
+            assert.equal(await page.locator('.pm-sample-card h3:visible').first().evaluate(el => getComputedStyle(el).color), 'rgb(21, 34, 51)');
+            assert.match(await page.locator('.sll-makeover-launch .x-btn-inner').evaluate(el => getComputedStyle(el).fontFamily), /monospace/);
+            await context.close();
+        } finally { await followFixture.close(); }
         const presets = Object.keys(family);
         for (let index = 0; index < presets.length; index++) {
             const login = presets[index], dashboard = presets[presets.length - index - 1];

@@ -18,8 +18,7 @@ disable existing account or realm MFA, and primary login never bypasses it.
 Both key lists remain visible and expose per-key removal with confirmation.
 Removal binds the selected entry to its
 current account, cookie, CSRF token and dialog lifetime; closing or hiding the
-view invalidates pending confirmation. Primary revocation uses the existing
-own-user credential endpoint. Native two-factor removal uses a protected,
+view invalidates pending confirmation. Primary revocation uses an owner-only POST and rechecks the native account password, including for root. The verifier receives only the account binding. The old DELETE route is absent in v0.2. Native two-factor removal uses a protected,
 token-disabled POST bridge that derives the owner from the full interactive
 session, accepts only that user's WebAuthn/U2F entries, and delegates deletion
 and reauthentication to the native handler. A nonroot password is sent in the

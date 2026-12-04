@@ -193,9 +193,9 @@
             for (const abort of pendingDeletes) abort.abort();
             pendingDeletes.clear();
         };
-        const store = Ext.create('Ext.data.Store', { fields: ['id', 'description', 'created', 'last_used'], data: [], autoDestroy: true });
+        const store = Ext.create('Ext.data.Store', { fields: ['id', 'description', 'created', 'last_used', 'usable_here'], data: [], autoDestroy: true });
         const note = Ext.create('Ext.Component', { itemId: 'login-passkeys-status', margin: '0 0 10 0', ariaRole: 'status', html: 'Loading login passkey availability…' });
-        let addButton, removeButton, refreshButton, grid;
+        let addButton, removeButton, renameButton, refreshButton, grid;
         const ownReason = () => !user || !fullSession(user) ? 'Sign in to Proxmox again before managing login passkeys.' :
             !/@(?:pam|pve)$/.test(user) ? 'Login passkeys currently support local PAM and PVE accounts only.' : '';
         const reason = () => ownReason() || availability(status);
@@ -205,6 +205,7 @@
             if (disposed) return;
             const blocked = Boolean(reason());
             addButton.setDisabled(blocked || loading);
+            renameButton.setDisabled(loading || !status?.key_inventory || !fullSession(user) || grid.getSelectionModel().getCount() !== 1);
             removeButton.setDisabled(removalBlocked() || loading || grid.getSelectionModel().getCount() !== 1);
             for (const button of rowButtons) if (!button.destroyed) button.setDisabled(removalBlocked() || loading);
             refreshButton.setDisabled(loading || !fullSession(user));
@@ -221,7 +222,7 @@
                 const credentials = Array.isArray(result) ? result : result?.credentials;
                 if (!Array.isArray(credentials)) throw error('The login passkey list is invalid.');
                 store.loadData(credentials.filter(item => item && /^[0-9a-f]{64}$/.test(item.id || '')).map(item => ({
-                    id: item.id, description: String(item.description || 'Login passkey'), created: Number(item.created) || 0, last_used: Number(item.last_used) || 0,
+                    id: item.id, description: String(item.description || 'Login passkey'), usable_here: item.usable_here, created: Number(item.created) || 0, last_used: Number(item.last_used) || 0,
                 })));
                 if (embedded) grid.setHeight(64 + Math.max(1, Math.min(4, store.getCount())) * 40);
                 notice(embedded ? credentials.length + ' registered.' + (reason() ? ' ' + reason() : '') :
@@ -277,30 +278,52 @@
             dialogs.add(confirmation);
             confirmation.on('destroy', () => dialogs.delete(confirmation), null, { single: true });
             confirmation.show({ title: 'Remove login passkey?',
-                message: 'Remove <strong>' + html(selected.get('description')) + '</strong>? This passkey will no longer start a sign-in. Your existing password remains available.',
-                buttons: Ext.Msg.YESNO, buttonText: { yes: 'Remove', no: 'Cancel' }, defaultFocus: 'no', icon: Ext.Msg.QUESTION,
-                fn: async answer => {
-                    confirmation.destroy();
+                message: 'Remove <strong>' + html(selected.get('description')) + '</strong>? This passkey will no longer start a sign-in. Enter your current password to confirm.',
+                prompt: true, buttons: Ext.Msg.YESNO, buttonText: { yes: 'Remove', no: 'Cancel' }, defaultFocus: 'no', icon: Ext.Msg.QUESTION,
+                fn: async (answer, password) => {
+                    confirmation.textField?.setValue(''); confirmation.destroy();
                     if (answer !== 'yes' || !current() || store.indexOf(selected) < 0 || selected.get('id') !== id) return;
                     const abort = new AbortController(); pendingDeletes.add(abort); loading = true; actions();
                     let refresh = false;
                     try {
-                        await api('DELETE', '/credentials/' + id, undefined, token, abort.signal);
+                        await api('POST', '/remove-login-key', { id, password }, token, abort.signal);
                         if (current() && !abort.signal.aborted) refresh = true;
                     } catch (failure) { if (current() && !abort.signal.aborted) notice(failure.message || 'The login passkey could not be removed.'); }
                     finally { pendingDeletes.delete(abort); if (!disposed) { loading = false; if (refresh) reload(); else actions(); } }
                 },
             });
+            confirmation.textField.inputEl.dom.type = 'password';
+            confirmation.down('button[itemId=no]')?.focus();
+            confirmation.textField.inputEl.dom.autocomplete = 'current-password';
+            confirmation.textField.inputEl.dom.removeAttribute('aria-labelledby');
+            confirmation.textField.inputEl.dom.setAttribute('aria-label', 'Current password');
+        }
+        function rename() {
+            const record = grid.getSelectionModel().getSelection()[0];
+            if (!record || disposed || !fullSession(user) || !status?.key_inventory) return;
+            const token = Proxmox.CSRFPreventionToken;
+            const dialog = Ext.create('Ext.window.MessageBox', { closeAction: 'destroy' });
+            dialogs.add(dialog);
+            dialog.on('destroy', () => dialogs.delete(dialog));
+            dialog.show({ title: 'Rename login passkey', prompt: true, value: record.get('description'),
+                message: 'Name', buttons: Ext.Msg.OKCANCEL, fn: async (answer, value) => {
+                    dialog.destroy();
+                    if (answer !== 'ok' || !value?.trim() || disposed || !fullSession(user) || token !== Proxmox.CSRFPreventionToken) return;
+                    try { await api('POST', '/rename-login-key', { id: record.get('id'), description: value.trim() }, token); await reload(); }
+                    catch (failure) { notice(failure.message); }
+                } });
+            dialog.textField.setMaxLength?.(64);
         }
         addButton = Ext.create('Ext.button.Button', { text: 'Add login passkey', ariaLabel: 'Add login passkey', iconCls: 'fa fa-key', handler: add });
         removeButton = Ext.create('Ext.button.Button', { text: 'Remove selected', ariaLabel: 'Remove selected login passkey', iconCls: 'fa fa-trash', handler: () => remove() });
         refreshButton = Ext.create('Ext.button.Button', { text: 'Refresh', ariaLabel: 'Refresh login passkeys', iconCls: 'fa fa-refresh', handler: reload });
+        renameButton = Ext.create('Ext.button.Button', { text: 'Rename', handler: rename, disabled: true });
         grid = Ext.create('Ext.grid.Panel', { itemId: 'login-passkeys-grid', store, border: true, minHeight: embedded ? 104 : 180,
             height: embedded ? 104 : undefined, flex: embedded ? undefined : 1,
             emptyText: 'No login passkeys registered.', viewConfig: { deferEmptyText: false },
-            tbar: { enableOverflow: true, items: [addButton, removeButton, refreshButton] },
+            tbar: { enableOverflow: true, items: [addButton, removeButton, renameButton, refreshButton] },
             columns: [
-                { text: 'Name', dataIndex: 'description', flex: 1, minWidth: 110, renderer: html },
+                { text: 'Name', dataIndex: 'description', flex: 1, minWidth: 110, renderer: (value, _meta, record) => html(value) + (record.get('usable_here') === false ? '<br><small>Registered at another origin</small>' : '') },
                 { xtype: 'widgetcolumn', text: 'Actions', width: 100,
                     widget: { xtype: 'button', text: 'Remove', ariaLabel: 'Remove login passkey', height: 36,
                         handler: button => remove(button.getWidgetRecord()), listeners: { destroy: button => rowButtons.delete(button) } },
@@ -316,7 +339,7 @@
             layout: embedded ? 'anchor' : { type: 'vbox', align: 'stretch' }, defaults: embedded ? { anchor: '100%' } : undefined,
             scrollable: !embedded, items: [
                 { xtype: 'component', margin: '0 0 10 0', html: embedded ?
-                    'Use these instead of your password. Add them separately from two-factor keys.' :
+                    'Login keys on ' + html(Proxmox.NodeName || location.hostname) + '. Add them separately from two-factor keys.' :
                     '<h2 style="margin-top:0">Sign in with a passkey or your password</h2>' +
                     '<p>A login passkey replaces your password for that sign-in. Your existing username and password remain available. ' +
                     'The account passkey mode controls whether these login alternatives are active. Other native account or realm verification remains enforced.</p>' },
@@ -409,7 +432,8 @@
                 user + ': two-factor mode. Password first, then extra verification. Login passkeys stay saved but cannot sign you in by themselves.' :
                 user + ': login alternative. Use a login passkey OR your password.';
             if (!state.can_change && state.reason) message += ' ' + state.reason;
-            if (state.mode === 'alternative' && !state.primary_ready) message += ' Add a login passkey below to set up passwordless sign-in.';
+            if (state.unavailable_here) message += ' Login passkeys are unavailable at this address or in this browser.';
+            else if (state.mode === 'alternative' && !state.primary_ready) message += ' Add a login passkey below to set up passwordless sign-in.';
             if (state.other_factors_enabled) message += ' Other verification requirements still apply.';
             caption.update(html(message)); sync();
         }
@@ -420,12 +444,13 @@
             try {
                 const capability = await api('GET', '/status', undefined, undefined, readAbort.signal);
                 if (!current(snapshot)) return;
+                const availableHere = !availability(capability);
                 supported = capability?.per_user_mode === true;
                 if (!supported) {
                     state = null; caption.update('Per-user passkey mode requires the current Makeover backend. Your existing key-management controls remain available.'); return;
                 }
                 const value = await api('GET', '/mode', undefined, snapshot.token, readAbort.signal);
-                if (current(snapshot)) showState(value);
+                if (current(snapshot)) showState({...value, primary_ready: availableHere && value.primary_ready, unavailable_here: !availableHere});
             } catch (failure) {
                 if (current(snapshot) && failure?.name !== 'AbortError') { state = null; caption.update('Your passkey mode could not be loaded. Refresh before changing it.'); }
             } finally {
@@ -559,5 +584,5 @@
         },
     });
     Ext.onReady(() => installUserMenu());
-    window.SLLMakeoverLoginPasskeys = Object.freeze({ createManagerPanel, createSecurityPanel, openManager });
+    window.SLLMakeoverLoginPasskeys = Object.freeze({ createManagerPanel, createSecurityPanel, openManager, previewAvailable: async () => !availability(await api('GET', '/status')) });
 })();
