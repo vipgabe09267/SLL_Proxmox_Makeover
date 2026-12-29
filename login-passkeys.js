@@ -1,79 +1,11 @@
 /* Optional primary login passkeys. Native passwords, realms, OIDC and TFA stay native. */
 (function () {
     // ExtJS callParent inspects Function.caller; keep this override non-strict.
-    if (!window.Ext || !window.Proxmox || window.SLLMakeoverLoginPasskeys) return;
-    const base = '/api2/extjs/sll-passkeys';
+    if (!window.Ext || !window.Proxmox || !window.SLLMakeover?.passkeys || window.SLLMakeoverLoginPasskeys) return;
     const html = value => Ext.String.htmlEncode(String(value ?? ''));
     const currentUser = () => typeof Proxmox.UserName === 'string' && !/[!\x00-\x1f\x7f]/.test(Proxmox.UserName) ? Proxmox.UserName : '';
     const fullSession = user => currentUser() === user && !Proxmox.LoggedOut;
-    function error(message, status) { const value = new Error(message); value.status = status; return value; }
-    async function api(method, path, payload, token, signal) {
-        const headers = { Accept: 'application/json' };
-        if (token) headers.CSRFPreventionToken = token;
-        const options = { method, headers, credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', signal };
-        if (payload !== undefined) { headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(payload); }
-        const response = await fetch(base + path, options);
-        let result;
-        try { result = await response.json(); } catch (_error) { throw error('The passkey service returned an invalid response.', response.status); }
-        if (!response.ok || result.success === false) throw error(
-            typeof result.message === 'string' ? result.message.slice(0, 512) : 'The passkey request could not be completed.', response.status);
-        return result.data;
-    }
-    function bytes(value) {
-        if (typeof value !== 'string' || !/^[A-Za-z0-9_-]+$/.test(value)) throw error('The passkey challenge is invalid.');
-        const decoded = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4));
-        return Uint8Array.from(decoded, character => character.charCodeAt(0));
-    }
-    function encoded(value) {
-        if (value === null || value === undefined) return null;
-        const data = new Uint8Array(value);
-        if (data.byteLength > 128 * 1024) throw error('The authenticator response is too large.');
-        let binary = '';
-        for (let offset = 0; offset < data.length; offset += 8192) binary += String.fromCharCode(...data.subarray(offset, offset + 8192));
-        return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-    }
-    function serialized(credential) {
-        if (!credential || credential.type !== 'public-key' || !credential.response) throw error('The browser returned an invalid passkey.');
-        const response = credential.response;
-        const value = { id: credential.id, rawId: encoded(credential.rawId), type: 'public-key',
-            response: { clientDataJSON: encoded(response.clientDataJSON) },
-            clientExtensionResults: credential.getClientExtensionResults?.() || {} };
-        if (response.attestationObject) {
-            value.response.attestationObject = encoded(response.attestationObject);
-            value.response.transports = response.getTransports?.() || [];
-        } else {
-            value.response.authenticatorData = encoded(response.authenticatorData);
-            value.response.signature = encoded(response.signature);
-            value.response.userHandle = encoded(response.userHandle);
-        }
-        return JSON.stringify(value);
-    }
-    function availability(status) {
-        if (!status?.supported || status.primary_passkeys === false) return status?.reason || 'Login passkeys require the activated passkey backend.';
-        if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials?.get || !navigator.credentials?.create) return 'Use a trusted HTTPS address and a browser with passkey support.';
-        if (!status.rp || typeof status.rp.id !== 'string' || status.rp.origin !== window.location.origin) return 'Open the configured trusted passkey origin before using login passkeys.';
-        return '';
-    }
-    function publicKey(source, status, creation) {
-        if (!source || typeof source !== 'object') throw error('The passkey options are invalid.');
-        const value = JSON.parse(JSON.stringify(source));
-        value.challenge = bytes(value.challenge);
-        if (creation) {
-            if (value.rp?.id !== status.rp.id || value.authenticatorSelection?.residentKey !== 'required' ||
-                value.authenticatorSelection?.userVerification !== 'required') throw error('The passkey registration policy is not supported.');
-            value.user.id = bytes(value.user.id);
-            value.authenticatorSelection.requireResidentKey = true;
-            value.excludeCredentials = (value.excludeCredentials || []).map(item => ({ ...item, id: bytes(item.id) }));
-        } else {
-            if (value.rpId !== status.rp.id || value.userVerification !== 'required') throw error('The passkey sign-in policy is not supported.');
-            if (value.allowCredentials) value.allowCredentials = value.allowCredentials.map(item => ({ ...item, id: bytes(item.id) }));
-        }
-        return value;
-    }
-    function ceremony(value, login) {
-        if (!/^[0-9a-f]{32}$/.test(value?.ceremony || '') || (login && !/^[A-Za-z0-9_-]{43}$/.test(value.nonce || ''))) throw error('The passkey ceremony is invalid.');
-        return value;
-    }
+    const { error, api, serialized, availability, publicKey, ceremony, signIn } = window.SLLMakeover.passkeys;
     function clearOwnedPartial(partial) {
         if (partial && Proxmox.LoggedOut === true && (!currentUser() || currentUser() === partial.username) &&
             Ext.util.Cookies.get(Proxmox.Setup.auth_cookie_name) === partial.ticket) {
@@ -128,11 +60,17 @@
             } });
             nativeButton.setBind({ text: '{sllPasswordChoiceText}' });
         }
+        // The stock footer lays out its children horizontally. Put the extra
+        // actions below the form so a long status message cannot displace Login.
+        const footer = nativeButton.ownerCt;
+        const actions = footer.getLayout().type === 'hbox'
+            ? view.addDocked({ xtype: 'toolbar', dock: 'bottom', layout: { type: 'vbox', align: 'stretch' } })[0]
+            : footer;
         let status, active = null, disposed = false;
         const note = Ext.create('Ext.Component', { itemId: 'sll-passkey-login-status', margin: '5 0 0 0', ariaRole: 'status', hidden: true });
-        nativeButton.ownerCt.add({ xtype: 'component', itemId: 'sll-login-choice-or', margin: '6 0 0 0',
+        actions.add({ xtype: 'component', itemId: 'sll-login-choice-or', margin: '6 0 0 0',
             html: '<div style="text-align:center">or</div>' });
-        const button = nativeButton.ownerCt.add({ xtype: 'button', itemId: 'sll-passkey-login', ui: 'default',
+        const button = actions.add({ xtype: 'button', itemId: 'sll-passkey-login', ui: 'default',
             text: 'Sign in with passkey', ariaLabel: 'Sign in with passkey', iconCls: 'fa fa-key', disabled: true,
             formBind: false,
             cls: 'sls-login-button', height: 44, minHeight: 44, margin: '6 0 0 0', handler: async () => {
@@ -140,11 +78,7 @@
                 const abort = new AbortController(); active = abort; button.setDisabled(true); note.setHidden(true);
                 view.el.mask('Waiting for your login passkey…');
                 try {
-                    const begun = ceremony(await api('POST', '/login-begin', {}, 'SLL-Passkey-Login', abort.signal), true);
-                    if (disposed || view.destroyed) return;
-                    const assertion = await navigator.credentials.get({ publicKey: publicKey(begun.publicKey, status, false), signal: abort.signal });
-                    if (disposed || view.destroyed) return;
-                    const data = await api('POST', '/login-finish', { ceremony: begun.ceremony, response: serialized(assertion) }, begun.nonce, abort.signal);
+                    const data = await signIn(status, abort.signal);
                     if (!disposed && !view.destroyed) await continueNativeLogin(view, data);
                 } catch (failure) {
                     // Never clear auth here: a parallel native password/OIDC login may have completed.
@@ -159,7 +93,10 @@
                     if (!disposed && !view.destroyed) { view.el.unmask(); button.setDisabled(Boolean(availability(status))); }
                 }
             } });
-        nativeButton.ownerCt.add(note);
+        actions.add(note);
+        if (!view.hasCls('sls-login-window')) {
+            actions.add({ xtype: 'component', html: window.SLLMakeover.creditHtml });
+        }
         view.on('destroy', () => {
             disposed = true; active?.abort(); active = null;
             const partial = view.sllLoginPasskeyPartial;

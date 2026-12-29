@@ -26,7 +26,7 @@ class BootstrapTests(unittest.TestCase):
         self.log = self.base / 'calls.jsonl'
         self.environment = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
                                 TEST_DATA=str(self.base), TEST_LOG=str(self.log))
-        self.archive = self.base / 'proxmox-makeover-0.2-beta.tar.gz'
+        self.archive = self.base / 'proxmox-makeover-0.3-beta.tar.gz'
         self.members = {
             'proxmox-makeover/install.sh': b'#!/bin/bash\nset -eu\nprintf \'["stage"]\\n\' >> "$TEST_LOG"\n',
             'proxmox-makeover/scripts/lifecycle.py': (
@@ -96,7 +96,7 @@ if os.environ.get('TEST_APT_FAIL'): sys.exit(100)
         for call in calls:
             if call[0] == 'download':
                 self.assertFalse(Path(call[2]).parent.exists())
-                self.assertTrue(call[1].startswith('https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.2-beta/'))
+                self.assertTrue(call[1].startswith('https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.3-beta/'))
         return calls
 
     def test_download_verify_stage_then_activate_without_package_changes(self):

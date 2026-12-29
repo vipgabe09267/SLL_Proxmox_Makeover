@@ -24,6 +24,8 @@ sudo python3 -m unittest discover -s tests -p 'test*.py' -v
 bash -n install.sh
 bash -n bootstrap.sh
 node --check makeover.js
+node --check makeover-common.js
+node --check mobile.js
 node --check native-security.js
 node --check login-passkeys.js
 node --check southland.js
@@ -53,7 +55,28 @@ node tests/browser-passkeys.cjs
 node tests/browser-fonts.cjs
 node tests/browser-toolbar.cjs
 node tests/browser-passkey-mode.cjs
+node tests/browser-mobile.cjs
+MOBILE_BROWSER=firefox node tests/browser-mobile.cjs
+MOBILE_BROWSER=webkit node tests/browser-mobile.cjs
+node tests/browser-subscription.cjs
+MOBILE_BROWSER=firefox node tests/browser-subscription.cjs
+MOBILE_BROWSER=webkit node tests/browser-subscription.cjs
 ```
+
+The last six commands also need the installed `pve-yew-mobile-gui` files
+and the corresponding Playwright browsers. They load the vendor WebAssembly,
+exercise realm changes, short and landscape viewports, cancellation and
+partial passkey tickets, session loss, permissions and previews. Verify that
+the footer link stays fixed even with mobile branding off. WebKit can report
+an isolated ResizeObserver notification when Yew changes layouts. The suite
+reports these separately and fails on repeated loops or other page errors.
+To compare with stock Yew, omit the Makeover scripts and stylesheet on the
+same loopback fixture and repeat the realm changes and dashboard transition.
+The reminder suite covers both native mobile prompts, the default setting,
+desktop and mobile changes, read-only accounts and unrelated commands.
+On a disposable node without a subscription, sign in with fresh sessions
+before and after toggling. Confirm that the native subscription status and
+repository warnings remain accurate and check a translated mobile login.
 
 The browser suites check native tab/form interaction, editing without writes,
 text escaping, contrast, PNG preview, reset/close handling, revision and CSRF
@@ -88,7 +111,7 @@ packaged fido2 is below this beta's minimum. It pins the checkout action to the
 verified upstream v7.0.1 commit, uses read-only repository permissions and does
 not persist Git credentials. Dependency packages come from signed OS package
 repositories; the project does not run pip against the Proxmox system Python.
-Current local/hosted validation status is in [the release audit](RELEASE-AUDIT.md).
+Version-specific results are in the repository's `qualification/` directory.
 
 To validate a package update, build an isolated root with the candidate vendor
 template, runtime JavaScript and native dark theme, then run the real installer
@@ -123,8 +146,15 @@ those checks, verifies that the tag matches `VERSION`, builds the deterministic
 archive and checksum, and publishes a beta prerelease. Only the publishing job
 has repository write permission. No self-hosted production runner is used.
 
-## v0.2 release qualification
+## v0.3 release qualification
 
-Use a disposable PVE 9.3.1 VM with fictional accounts and an HTTPS origin dedicated to testing. Confirm native password login on the clean node, after installation, after upgrade, after rollback and after local uninstall. Enroll a resident key on v0.1, exercise it on both versions and after rollback. Test Apply, package import, history restore, and a disabled update-protection preference.
+Use a disposable PVE 9.3.1 VM with fictional accounts and a dedicated HTTPS origin.
+Confirm password login on the clean node, after install, upgrade, rollback and
+local uninstall. Enroll a resident key on v0.1, exercise it on v0.2, on both
+web UIs on v0.3 and after rollback. Test Apply, invalidation of a stale edit,
+package import, history restore and a disabled update-protection preference.
+Restore each vendor template in turn. Verify independent repair when enabled,
+preservation when disabled and clean removal. Compare the vendor JS and WASM
+to the original package copies. Keep all synthetic credentials in the lab.
 
 The release workflow verifies an offline Ed25519 signature on the deterministic checksum file. After qualifying the exact archive, sign SHA256SUMS with the maintainer key using OpenSSL pkeyutl -sign -rawin. Store the base64 detached signature in qualification/<version>.sig outside the archive. The matching public key is in bootstrap.sh. The private key stays outside the checkout and GitHub Actions. Any subsequent archive change requires fresh qualification and a new signature.

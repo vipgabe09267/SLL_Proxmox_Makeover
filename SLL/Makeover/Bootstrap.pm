@@ -12,7 +12,7 @@ use PVE::APIServer::Formatter;
 use PVE::API2::SLLCustoms;
 use PVE::API2::SLLPasskeys;
 
-our $VERSION = '0.2-beta';
+our $VERSION = '0.3-beta';
 
 PVE::API2->register_method({
     subclass => 'PVE::API2::SLLCustoms',

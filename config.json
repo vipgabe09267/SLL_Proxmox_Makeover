@@ -10,6 +10,7 @@
   "footer_text": "Southland Labs",
   "website_url": "https://southlandlabs.dev/",
   "show_storage_panel": true,
+  "hide_subscription_notice": false,
   "colors": {
     "background": "#141716",
     "surface": "#1b201e",
@@ -25,5 +26,8 @@
     "login": "default",
     "dashboard": "default"
   },
-  "appearance_mode": "native"
+  "appearance_mode": "native",
+  "mobile_branding": true,
+  "login_backdrop": "glow",
+  "login_logo": "standard"
 }

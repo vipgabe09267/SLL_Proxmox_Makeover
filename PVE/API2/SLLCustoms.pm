@@ -36,6 +36,9 @@ my $UPLOAD_MAX = 3 * 1024 * 1024;
 my $JSON = JSON::PP->new->utf8->canonical->allow_nonref(0)->max_depth(20);
 my $DEFAULT = {
     schema_version => 2, appearance_mode => 'branded', update_safe => JSON::PP::true,
+    mobile_branding => JSON::PP::true,
+    hide_subscription_notice => JSON::PP::false,
+    login_backdrop => 'glow', login_logo => 'standard',
     company_name => 'Southland Labs', project_name => 'Proxmox Makeover',
     product_label => 'Proxmox VE',
     page_title => 'Infrastructure - Southland Labs | Proxmox VE',
@@ -93,8 +96,7 @@ sub validate_boolean {
 sub validate_config {
     my ($candidate, $stored) = @_;
     die "configuration must be an object\n" if ref($candidate) ne 'HASH';
-    my %allowed = map { $_ => 1 } ('schema_version', 'appearance_mode', @TEXT_KEYS, 'website_url', 'show_storage_panel', 'update_safe', 'colors', 'fonts');
-    die "unknown configuration field '$_'\n" for grep { !$allowed{$_} } keys %$candidate;
+    die "unknown configuration field '$_'\n" for grep { !exists($DEFAULT->{$_}) } keys %$candidate;
     my $schema = $candidate->{schema_version};
     die "unsupported schema_version\n" if !defined($schema) || ref($schema)
         || !(B::svref_2object(\$schema)->FLAGS & B::SVp_IOK())
@@ -106,6 +108,17 @@ sub validate_config {
     my $mode = $candidate->{appearance_mode} // 'branded';
     die "invalid appearance mode\n" if ref($mode) || $mode !~ /\A(?:branded|native|follow)\z/;
     $clean->{appearance_mode} = $mode;
+    $clean->{mobile_branding} = validate_boolean('mobile_branding', $candidate->{mobile_branding})
+        if exists($candidate->{mobile_branding});
+    $clean->{hide_subscription_notice} = validate_boolean('hide_subscription_notice', $candidate->{hide_subscription_notice})
+        if exists($candidate->{hide_subscription_notice});
+    for my $key (qw(login_backdrop login_logo)) {
+        next unless exists($candidate->{$key});
+        my $value = $candidate->{$key};
+        my $choices = $key eq 'login_backdrop' ? qr/\A(?:plain|glow|grid)\z/ : qr/\A(?:standard|compact|hidden)\z/;
+        die "invalid $key\n" if !defined($value) || ref($value) || $value !~ $choices;
+        $clean->{$key} = $value;
+    }
     $clean->{website_url} = validate_url($candidate->{website_url});
     $clean->{show_storage_panel} = validate_boolean('show_storage_panel', $candidate->{show_storage_panel});
     $clean->{update_safe} = $schema == 1 ? JSON::PP::true : validate_boolean('update_safe', $candidate->{update_safe});
@@ -342,9 +355,9 @@ sub state_payload {
     my $rpcenv = PVE::RPCEnvironment::get();
     my $can_modify = $rpcenv->check($rpcenv->get_user(), '/', ['Sys.Modify'], 1);
     return {
-        config => $config, assets => $assets, version => '0.2-beta',
+        config => $config, assets => $assets, version => '0.3-beta',
         can_modify => $can_modify ? JSON::PP::true : JSON::PP::false,
-        font_selection => JSON::PP::true, appearance_tools => JSON::PP::true,
+        font_selection => JSON::PP::true, appearance_tools => JSON::PP::true, mobile_tools => JSON::PP::true,
         revision => sha256_hex($JSON->encode($config) . $assets->{logo}->{sha256} . $assets->{favicon}->{sha256}),
     };
 }
@@ -767,11 +780,14 @@ __PACKAGE__->register_method({
     parameters => {additionalProperties => 0, properties => {}}, returns => {type => 'object'},
     description => 'Inspect installed appearance and the last automatic repair attempt.',
     code => sub { require_interactive_user(); return with_lock(sub {
-        my ($output, $pve) = ('', '');
+        my ($output, $pve, $mobile, $external) = ('', '', 'unknown', []);
         my $appearance = eval {
             PVE::Tools::run_command([checked_helper(), '--lock-held', '--dry-run'], timeout => 30,
                 outfunc => sub { $output .= $_[0] if length($output) < 65536; });
-            $JSON->decode($output)->{status};
+            my $report = $JSON->decode($output);
+            $mobile = $report->{mobile} // 'unknown';
+            $external = $report->{external_notice_patch} if ref($report->{external_notice_patch}) eq 'ARRAY';
+            $report->{status};
         } // 'check failed';
         PVE::Tools::run_command(['/usr/bin/dpkg-query', '-W', '-f=${Version}', 'pve-manager'], timeout => 5,
             outfunc => sub { $pve .= $_[0]; });
@@ -781,7 +797,8 @@ __PACKAGE__->register_method({
                 outfunc => sub { $watcher = $_[0] if $_[0] =~ /\A[a-z-]{1,32}\z/; });
         };
         my $path = dirname($LOCK) . '/last-automatic.json';
-        return {appearance => $appearance, watcher => $watcher, pve => $pve, version => '0.2-beta',
+        return {appearance => $appearance, mobile => $mobile, external_notice_patch => $external,
+            watcher => $watcher, pve => $pve, version => '0.3-beta',
             last => -e $path ? $JSON->decode(read_fixed($path, 2048)) : undef};
     }); },
 });

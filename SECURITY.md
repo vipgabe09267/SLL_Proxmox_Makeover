@@ -27,6 +27,30 @@ included in the bridge's error response. Existing native root password policy
 is preserved. The frontend requires the advertised removal capability before
 enabling this action.
 
+## Mobile web UI
+
+The desktop and mobile clients share the login passkey API and require its
+configured origin and user verification. Yew handles password, realm and
+OpenID sign-in. Makeover cancels the mobile passkey request if the native form
+submits or disappears. It discards late results after a cookie change. A full
+login creates a Secure, SameSite=Lax session cookie on the current HTTPS host
+and reloads through pveproxy. Partial tickets and requests for more verification
+are never installed by the mobile client. Use the desktop web UI to complete
+a passkey login that requires an additional factor.
+
+The mobile editor reads and saves through the same session, permission, CSRF
+and revision checks as the desktop editor. Login text and images are public
+presentation data. Keep secrets out of them. The project credit is a fixed
+link with no referrer and no access to the opening window. No third-party
+content is fetched to render the link.
+
+The optional subscription reminder setting uses the same node-wide permissions.
+On desktop it skips the post-login prompt for the empty callback. The native
+check still runs for real commands. On mobile it uses Continue only on a
+recognized subscription dialog, matching the title, action, link and controls.
+An unfamiliar prompt stays visible. Makeover leaves the vendor toolkit,
+network responses, repository settings and subscription records untouched.
+
 ## Per-user passkey role
 
 The mode switch changes authentication policy for the signed-in account.

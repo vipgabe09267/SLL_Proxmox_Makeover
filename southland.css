@@ -139,12 +139,39 @@
 .sls-brand .sls-login-button .x-btn-inner { color: var(--sls-on-accent); font: bold 14px var(--sls-font); }
 .sls-login-footer { border-top: 1px solid var(--sls-border); margin-top: 22px; padding-top: 18px; text-align: center; color: var(--sls-muted); font: 11px/1.8 var(--sls-font); overflow-wrap: anywhere; }
 .sls-login-footer .fa { color: var(--sls-accent-text); margin-right: 5px; }
-.sls-powered { display: block; font-size: 10px; color: var(--sls-muted); }
+.sls-login-intro[data-logo="hidden"] :is(a, img) { display: none; }
+.sls-login-intro[data-logo="compact"] img { height: 64px; margin-bottom: 12px; }
+.sls-brand #sls-login-scene[data-backdrop="glow"] {
+    background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--sls-accent) 15%, transparent), transparent 70%);
+}
+.sls-brand #sls-login-scene[data-backdrop="grid"] {
+    background-image: linear-gradient(to right, var(--sls-border) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--sls-border) 1px, transparent 1px);
+    background-size: 36px 36px;
+}
+.sls-brand .sls-login-window .sls-login-footer .sll-project-credit { color: var(--sls-accent-text); }
+.sls-brand .sls-login-window .sls-login-button .x-btn-icon-el { color: var(--sls-on-accent); }
+.sls-brand .sls-login-window .sls-login-button.x-btn-disabled .x-btn-icon-el { color: var(--sls-muted); }
+.sls-login-active .sls-login-window .sls-login-footer { margin-top: 14px; padding-top: 12px; }
 @media (max-width: 600px) { .sls-scene-brand, .sls-scene-label, .sls-scene-bottom { display: none; } }
+@media (max-height: 960px) {
+    .sls-login-logo { height: 80px; margin-bottom: 12px; }
+    .sls-login-intro { margin-bottom: 14px; }
+    .sls-login-intro h1 { font-size: 30px; margin-bottom: 5px; }
+    .sls-eyebrow { margin-bottom: 5px; }
+    .sls-brand .sls-login-window .x-form-item-label-default { padding-bottom: 3px; }
+}
 @media (max-height: 820px) {
     .sls-scene-brand, .sls-scene-label, .sls-scene-bottom { display: none; }
-    .sls-login-logo { height: 100px; max-height: 100px; margin-bottom: 15px; }
-    .sls-login-intro { margin-bottom: 16px; }
+    .sls-login-logo { height: 56px; max-height: 56px; margin-bottom: 8px; }
+    .sls-login-intro { margin-bottom: 10px; }
+    .sls-login-active .sls-login-window .sls-login-footer { margin-top: 9px; padding-top: 8px; }
+}
+@media (max-height: 765px) {
+    .sls-login-logo { max-height: 44px; }
+    .sls-brand .sls-login-window .x-form-text-default { min-height: 32px; padding-block: 4px; }
+    .sls-login-intro h1 { font-size: 26px; }
+    .sls-login-active .sls-login-window .sls-login-footer { margin-top: 6px; padding-top: 5px; }
 }
 .sls-node-storage .x-panel-body { font: 13px/1.45 var(--sls-font); }
 .sls-node-storage p { margin: 0 0 10px; }

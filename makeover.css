@@ -1,6 +1,6 @@
 /* Keep the editor native. Only the sample preview requires presentation styles. */
-@font-face { font-family: "SLL DM Sans"; src: url('/pve2/css/sls-dm-sans.ttf?v=0.2-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
-@font-face { font-family: "SLL Oxanium"; src: url('/pve2/css/sls-oxanium.ttf?v=0.2-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "SLL DM Sans"; src: url('/pve2/css/sls-dm-sans.ttf?v=0.3-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "SLL Oxanium"; src: url('/pve2/css/sls-oxanium.ttf?v=0.3-beta') format('truetype'); font-style: normal; font-weight: 100 1000; font-display: swap; }
 .sll-makeover-window { border-radius: 4px !important; }
 .sll-makeover-launch {
     background: var(--sls-accent, #d5b98c) !important;
@@ -187,4 +187,53 @@
     .pm-sample-card { padding: 12px; }
 }
 
-.pm-native-sample { padding: 16px; min-height: 160px; }
+.pm-native-sample {
+    padding: 16px; min-height: 160px;
+    --pm-bg: Field; --pm-on-bg: FieldText; --pm-border: GrayText;
+    --pm-accent: ButtonFace; --pm-on-accent: ButtonText;
+}
+.pm-native-sample .pm-sample-form { margin-top: 14px; }
+.pm-sample-or { text-align: center; margin-top: 6px; }
+.pm-sample-hint { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--pm-border); }
+.sll-project-credit {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 4px auto 0;
+    padding: 6px 2px;
+    color: inherit;
+    text-align: center;
+    font-size: 12px;
+    line-height: 1.4;
+    text-underline-offset: 3px;
+}
+.sll-project-credit:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#sll-oidc .sll-project-credit { color: #9de6c0; margin-top: 18px; }
+.pm-sample-login[data-logo="compact"] .pm-sample-logo { height: 36px; }
+.pm-sample-login[data-logo="hidden"] .pm-sample-logo { display: none; }
+.pm-sample-login[data-backdrop="glow"] {
+    background: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--pm-accent) 15%, transparent), transparent 70%);
+}
+.pm-sample-login[data-backdrop="grid"] {
+    background-image: linear-gradient(to right, var(--pm-border) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--pm-border) 1px, transparent 1px);
+    background-size: 18px 18px;
+}
+.pm-sample-phone { max-width: 254px; margin: 8px auto; border: 1px solid var(--pm-border); border-radius: 20px; overflow: hidden; }
+.pm-sample-phone header { padding: 10px 12px; display: flex; gap: 8px; align-items: center; background: var(--pm-surface); color: var(--pm-text); }
+.pm-sample-phone header img { width: 24px; height: 24px; object-fit: contain; }
+.pm-sample-phone header span { min-width: 0; overflow-wrap: anywhere; flex: 1; }
+.pm-sample-phone .pm-sample-login { padding: 10px; }
+.pm-sample-phone .pm-sample-card { border-radius: 12px; padding: 12px; }
+.pm-sample-phone .pm-sample-submit, .pm-sample-phone .pm-sample-form > div { border-radius: 6px; }
+.pm-sample-phone .pm-sample-passkey { background: var(--pm-bg); color: var(--pm-on-bg); border: 1px solid var(--pm-border); }
+.pm-sample-phone .pm-sample-logo { height: 48px; margin-bottom: 9px; }
+.pm-sample-phone .pm-sample-card > p { margin-bottom: 10px; }
+.pm-sample-phone .pm-sample-form { gap: 4px; }
+.pm-sample-phone .pm-sample-form > div { margin-bottom: 3px; }
+.pm-sample-phone .pm-sample-card footer { margin-top: 10px; padding-top: 8px; }
+.pm-sample-phone .sll-project-credit { font-size: 10px; padding: 3px 0; }
+.pm-sample-phone .pm-sample-eyebrow { text-transform: uppercase; letter-spacing: .08em; }
+.pm-palette-row .x-btn { margin: 0 6px 5px 0; }
+.pm-palette-row .x-btn-inner { font-size: 12px; }
+.pm-palette-row .fa-circle::before { -webkit-text-stroke: 1px #252a30; text-shadow: 0 0 2px white; }

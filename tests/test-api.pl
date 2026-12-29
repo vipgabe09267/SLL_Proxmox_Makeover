@@ -74,7 +74,7 @@ BEGIN {
         my ($argv, %options) = @_;
         if ($argv->[0] eq '/usr/bin/systemctl') { $options{outfunc}->('failed'); return; }
         if ($argv->[0] eq '/usr/bin/dpkg-query') { $options{outfunc}->('9.3.1'); return; }
-        if (@$argv == 3 && $argv->[2] eq '--dry-run') { $options{outfunc}->('{"status":"repair-needed"}'); return; }
+        if (@$argv == 3 && $argv->[2] eq '--dry-run') { $options{outfunc}->('{"status":"repair-needed","external_notice_patch":["desktop"]}'); return; }
         die "tainted subprocess argument\n" if grep { Scalar::Util::tainted($_) } @$argv;
         if ($argv->[1] eq '--validate-png') {
             $main::DECODE_CALLS++;
@@ -154,10 +154,30 @@ sub canonical_snapshot {
 my $health = call_api('health');
 is($health->{watcher}, 'failed', 'health exposes the current watcher failure independently of the last automatic attempt');
 is($health->{appearance}, 'repair-needed', 'health reports drift independently of watcher state');
-is(current()->{version}, '0.2-beta', 'beta version');
+is_deeply($health->{external_notice_patch}, ['desktop'], 'health indicates a separate reminder patch');
+is(current()->{version}, '0.3-beta', 'beta version');
 is(current()->{config}->{schema_version}, 2, 'schema two');
 ok(current()->{config}->{update_safe}, 'update-safe defaults true');
 ok(current()->{font_selection}, 'font selection capability advertised');
+ok(current()->{mobile_tools}, 'mobile settings available');
+my $old_config = PVE::API2::SLLCustoms::clone_default();
+delete @{$old_config}{qw(login_backdrop mobile_branding login_logo hide_subscription_notice)};
+is_deeply(PVE::API2::SLLCustoms::validate_config($old_config, 1), $initial, 'old appearance defaults to matching mobile branding');
+is(current()->{config}->{hide_subscription_notice}, JSON::PP::false, 'subscription reminder visible by default');
+my $hidden_notice = {%$initial, hide_subscription_notice => JSON::PP::true};
+ok(PVE::API2::SLLCustoms::validate_config($hidden_notice, 0)->{hide_subscription_notice}, 'explicit opt-in accepted');
+for my $invalid (0, 1, 'true', 'false', undef, [], {}) {
+    my $candidate = {%$initial, hide_subscription_notice => $invalid};
+    like(error_from(sub { apply_config($candidate, current()->{revision}) }), qr/must be true or false/, 'invalid reminder preference rejected');
+}
+for my $field (qw(show_credit credit_url credit_text)) {
+    my $candidate = {%$initial, $field => JSON::PP::false};
+    like(error_from(sub { apply_config($candidate, current()->{revision}) }), qr/unknown configuration field/, 'fixed credit is not configurable');
+}
+for my $pair (['mobile_branding', 1], ['login_backdrop', 'url(https://invalid.example)'], ['login_logo', 'hidden" onclick="test'], ['login_logo', []]) {
+    my $candidate = {%$initial, $pair->[0] => $pair->[1]};
+    like(error_from(sub { apply_config($candidate, current()->{revision}) }), qr/must be true or false|invalid login_/, 'invalid mobile option rejected');
+}
 is_deeply(current()->{config}->{fonts}, {login => 'default', dashboard => 'default'}, 'default fonts retain current appearance');
 for my $preset (qw(default system dm-sans oxanium serif monospace)) {
     my $candidate = PVE::API2::SLLCustoms::clone_default();
@@ -225,10 +245,16 @@ for my $value (0, 1, 'false') {
 is(PVE::API2::SLLCustoms::validate_url('HTTPS://example.org:443/'), 'https://example.org:443/', 'HTTPS scheme normalized');
 my $config = PVE::API2::SLLCustoms::clone_default(); $config->{company_name} = 'Public Test';
 $config->{fonts} = {login => 'dm-sans', dashboard => 'oxanium'};
+$config->{mobile_branding} = JSON::PP::false;
+$config->{login_logo} = 'compact';
+$config->{login_backdrop} = 'grid';
 my $before = current();
 my $after = apply_config($config, $before->{revision});
 is($after->{config}->{company_name}, 'Public Test', 'configuration applied');
 is_deeply(current()->{config}->{fonts}, {login => 'dm-sans', dashboard => 'oxanium'}, 'separate font choices persist through Apply and reload');
+is(current()->{config}->{login_logo}, 'compact', 'login logo size saved');
+is(current()->{config}->{login_backdrop}, 'grid', 'login backdrop saved');
+ok(!current()->{config}->{mobile_branding}, 'mobile opt-out saved');
 isnt($after->{revision}, $before->{revision}, 'revision changes');
 my $hashes = canonical_snapshot();
 my $calls = $HELPER_CALLS;

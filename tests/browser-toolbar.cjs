@@ -45,6 +45,37 @@ const { startFixture, launchBrowser, root } = require('./browser-fixture.cjs');
                 await page.goto(fixture.url + '/login', { waitUntil: 'networkidle' });
                 const login = page.getByRole('button', { name: 'Sign in with passkey', exact: true }); await login.waitFor();
                 assert.ok((await login.boundingBox()).height >= 44, 'Login passkey touch target retains its separate 44px minimum');
+                if (!legacy) for (const height of [720, 768, 900]) {
+                    await page.setViewportSize({ width: 1366, height });
+                    await page.goto(fixture.url + '/login', { waitUntil: 'networkidle' });
+                    const link = page.getByRole('link', { name: 'Powered by southlandlabs.dev' });
+                    const inside = await link.evaluate(node => {
+                        const box = node.getBoundingClientRect();
+                        return box.bottom <= innerHeight && node.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+                    });
+                    assert.ok(inside, 'Default login credit is visible without scrolling at height ' + height);
+                }
+                await page.goto(fixture.url + '/login?sls-branding=off', { waitUntil: 'networkidle' });
+                const password = page.getByRole('button', { name: 'Sign in with password', exact: true });
+                await page.locator('input[name=username]').fill('preview');
+                await page.locator('input[name=password]').fill('fixture-password');
+                await password.click({ trial: true });
+                const note = page.getByText('Passkey sign-in is unavailable. Use your existing login method.', { exact: true });
+                await note.waitFor();
+                const bounds = await password.evaluate(el => {
+                    const box = el.closest('.x-window').getBoundingClientRect(), button = el.getBoundingClientRect();
+                    return button.left >= box.left && button.right <= box.right && button.bottom <= box.bottom;
+                });
+                assert.ok(bounds, 'Password button fits inside the stock login dialog when WebAuthn is unavailable');
+                const firstVisit = await page.evaluate(() => {
+                    const provider = Ext.state.Manager.getProvider();
+                    provider.clear('GuiCap');
+                    const empty = provider.get('GuiCap');
+                    const fromServer = { ...empty, mapping: { 'Mapping.Audit': 1 } };
+                    provider.set('GuiCap', fromServer);
+                    return [empty.mapping, empty.dc, provider.get('GuiCap').mapping];
+                });
+                assert.deepEqual(firstVisit, [{}, {}, {'Mapping.Audit': 1}], 'Opening desktop after mobile starts without permissions until PVE refreshes them');
                 assert.equal(fixture.writes.length + fixture.tfaWrites.length + fixture.tfaEdits.length + fixture.tfaRemovals.length, 0);
             } finally { await context.close(); await fixture.close(); }
         }

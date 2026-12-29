@@ -1,0 +1,253 @@
+/* Only the custom palette replaces Yew's semantic colors. Status colors stay native. */
+@font-face { font-family: "SLL DM Sans"; src: url("/pve2/css/sls-dm-sans.ttf?v=0.3-beta") format("truetype"); font-weight: 100 1000; font-display: swap; }
+@font-face { font-family: "SLL Oxanium"; src: url("/pve2/css/sls-oxanium.ttf?v=0.3-beta") format("truetype"); font-weight: 100 1000; font-display: swap; }
+:root[data-sll-mobile="branded"]:is(.pwt-light-mode, .pwt-dark-mode, html) {
+    --pwt-color-primary: var(--pm-accent);
+    --pwt-color-on-primary: var(--pm-on-accent);
+    --pwt-color-primary-container: var(--pm-raised);
+    --pwt-color-on-primary-container: var(--pm-on-raised);
+    --pwt-color-secondary: var(--pm-secondary);
+    --pwt-color-on-secondary: var(--pm-on-secondary);
+    --pwt-color-secondary-container: var(--pm-raised);
+    --pwt-color-on-secondary-container: var(--pm-on-raised);
+    --pwt-color-neutral: var(--pm-bg);
+    --pwt-color-on-neutral: var(--pm-on-bg);
+    --pwt-color-neutral-container: var(--pm-surface);
+    --pwt-color-on-neutral-container: var(--pm-text);
+    --pwt-color-neutral-alt: var(--pm-raised);
+    --pwt-color-on-neutral-alt: var(--pm-on-raised);
+    --pwt-color-neutral-alt-container: var(--pm-raised);
+    --pwt-color-on-neutral-alt-container: var(--pm-on-raised);
+    --pwt-color-surface: var(--pm-surface);
+    --pwt-color-on-surface: var(--pm-text);
+    --pwt-color-surface-container: var(--pm-raised);
+    --pwt-color-on-surface-container: var(--pm-on-raised);
+    --pwt-color-border: var(--pm-border);
+    --pwt-color-focus: var(--pm-accent-text);
+    --pwt-color-shadow: var(--pm-bg);
+}
+:root[data-sll-mobile] body { --sll-font: var(--pm-dashboard-font); }
+:root[data-sll-mobile] body:has([data-sll-login]) { --sll-font: var(--pm-login-font); }
+:root[data-sll-mobile] :is(body, .pwt-navbar, .pwt-card, .pwt-input, .pwt-button, .pwt-navigation-bar-label,
+    .pwt-input input, .pwt-input-content, [class*="pwt-font-title"], [class*="pwt-font-size-title"]) {
+    font-family: var(--sll-font) !important;
+}
+:root[data-sll-mobile="branded"] .pwt-navbar:has(.sll-identity) {
+    background: var(--pm-surface) !important;
+    color: var(--pm-text) !important;
+    border-bottom: 1px solid var(--pm-border);
+}
+:root[data-sll-mobile="branded"] .pwt-navbar:has(.sll-identity) .pwt-button {
+    background: var(--pm-raised);
+    color: var(--pm-on-raised);
+}
+:root[data-sll-mobile] .pwt-navbar:has(.sll-identity) { padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right)) !important; }
+.sll-identity ~ .pwt-navbar-brand, .sll-identity ~ .pwt-navbar-brand + div { display: none !important; }
+.sll-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sll-identity img { width: 32px; height: 32px; object-fit: contain; }
+.sll-identity > div { min-width: 0; }
+.sll-identity :is(strong, span) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sll-identity strong { font-size: 16px; font-weight: 650; }
+.sll-identity span { font-size: 12px; margin-top: 2px; }
+.pwt-navbar:has(.sll-launch) > .pwt-flex-fill { flex-basis: 0; min-width: 0; }
+.pwt-navbar:has(.sll-launch) > img.pwt-navbar-brand + div { min-width: 0; overflow-wrap: anywhere; }
+.pwt-navbar .sll-launch, .pwt-navbar:has(.sll-identity) .pwt-button {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    border-radius: 50%;
+}
+.pwt-navbar .sll-launch {
+    cursor: pointer;
+    font-size: 17px;
+    border: 0;
+    background: var(--pwt-color-neutral);
+    color: var(--pwt-color-on-neutral);
+}
+[data-sll-mobile="branded"] .sll-launch { background: var(--pm-accent); color: var(--pm-on-accent); }
+[data-sll-mobile="branded"] .pwt-card { border: 1px solid var(--pm-border); box-shadow: none; }
+:root[data-sll-mobile="branded"] .pwt-viewport :is(.fa-cpu, .fa-memory, .fa-cdrom) { filter: var(--pm-icon-filter); }
+[data-sll-mobile] .pwt-navigation-bar { padding-bottom: env(safe-area-inset-bottom); }
+
+/* The native form stays scrollable, including in landscape and with a keyboard. */
+.pwt-page-visible form[data-sll-login] {
+    box-sizing: border-box;
+    overflow: auto !important;
+    overscroll-behavior: contain;
+    scroll-padding-block: 20px;
+    min-width: 0;
+}
+.pwt-page-visible form[data-sll-login] > .pwt-flex-direction-column {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 100%;
+    height: auto !important;
+    overflow: visible !important;
+    flex: none !important;
+    padding-bottom: max(16px, env(safe-area-inset-bottom)) !important;
+}
+form[data-sll-login] > div > :not(.pwt-flex-fill) { flex-shrink: 0; min-width: 0; }
+form[data-sll-login] :is(.pwt-input, button[type="submit"]) { min-height: 46px; }
+form[data-sll-login] .pwt-input input { min-width: 0; font-size: 16px; }
+form[data-sll-login] button[type="submit"].pwt-my-4 { margin-block: 20px 6px !important; }
+:root[data-sll-mobile] form[data-sll-login] button[type="submit"] {
+    justify-content: center;
+    font: 600 16px/1.3 var(--sll-font);
+    background: var(--pwt-color-primary) !important;
+    color: var(--pwt-color-on-primary) !important;
+}
+:root[data-sll-mobile] form[data-sll-login] button[type="submit"][aria-disabled="true"] {
+    background: var(--pwt-color-surface-container) !important;
+    color: var(--pwt-color-on-surface-container) !important;
+    opacity: .72;
+}
+form[data-sll-login] .sll-actions + .pwt-flex-fill + div {
+    justify-content: center;
+    margin-top: 12px;
+}
+:root[data-sll-mobile] div:has(> form[data-sll-login]) {
+    box-sizing: border-box;
+    overflow-y: auto;
+    align-items: safe center;
+    justify-content: center;
+    padding: 18px max(14px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+:root[data-sll-mobile] .pwt-page-visible form[data-sll-login] {
+    margin: auto;
+    width: min(100%, 430px) !important;
+    height: auto !important;
+    flex: 0 1 430px !important;
+    max-height: 100%;
+    background: var(--pwt-color-surface);
+    color: var(--pwt-color-on-surface);
+    border: 1px solid var(--pwt-color-border);
+    border-radius: 18px;
+}
+:root[data-sll-mobile] form[data-sll-login] > .pwt-flex-direction-column { padding: clamp(16px, 5vw, 26px) !important; }
+:root[data-sll-mobile] form[data-sll-login] label { font-size: 14px; line-height: 1.45; font-weight: 550; }
+:root[data-sll-mobile] form[data-sll-login] :is(.pwt-input, button[type="submit"]) { border-radius: 10px; }
+:root[data-sll-mobile="branded"] form[data-sll-login] .pwt-input { border-color: color-mix(in srgb, var(--pm-border) 70%, var(--pm-text)); }
+:root[data-sll-mobile="branded"] form[data-sll-login] .pwt-input:focus-within { outline: 2px solid var(--pm-accent-text); outline-offset: 1px; }
+div:has(> form[data-sll-login="glow"]), .sll-mini[data-backdrop="glow"] {
+    background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--pm-accent) 18%, transparent), transparent 68%);
+}
+div:has(> form[data-sll-login="grid"]), .sll-mini[data-backdrop="grid"] {
+    background-image: linear-gradient(to right, var(--pm-border) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--pm-border) 1px, transparent 1px);
+    background-size: 28px 28px;
+}
+.sll-intro { margin-bottom: 18px; overflow-wrap: anywhere; }
+.sll-intro img { display: block; object-fit: contain; width: 100%; height: clamp(54px, 9dvh, 90px); margin: 0 auto 18px; }
+.sll-intro img.sll-small-logo { height: 44px; margin-bottom: 12px; }
+.sll-eyebrow { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .12em; color: var(--pm-accent-text, inherit); }
+.sll-intro :is(h1, h3) { font: 500 clamp(26px, 7.5vw, 34px)/1.14 var(--pm-heading-font); margin: 6px 0; letter-spacing: -.02em; }
+.sll-intro p { font-size: 14px; margin: 0; line-height: 1.45; color: var(--pm-muted, inherit); }
+.sll-actions .sll-passkey, .sll-editor button, .sll-editor select, .sll-editor input {
+    color: var(--pwt-color-on-neutral);
+    background: var(--pwt-color-neutral);
+    border: 1px solid var(--pwt-color-border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: 500 16px/1.3 var(--sll-font, system-ui);
+    box-sizing: border-box;
+    min-height: 44px;
+    cursor: pointer;
+}
+.sll-actions .sll-passkey { width: 100%; margin-top: 4px; }
+.sll-passkey i { margin-inline-end: 9px; }
+.sll-auth-note { margin: 8px 0 0; font-size: 14px; line-height: 1.45; text-align: center; }
+.sll-auth-note:empty, .sll-editor-note:empty, .sll-editor footer:empty { display: none; }
+.sll-footer { text-align: center; overflow-wrap: anywhere; font-size: 13px; margin-top: 18px; }
+.sll-footer > span { display: block; color: var(--pm-muted, inherit); }
+.sll-project-credit, .sll-editor .sll-full {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto;
+    padding: 12px 0;
+    color: var(--pm-accent-text, inherit);
+    font-size: 13px;
+    line-height: 20px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+#sll-oidc .sll-project-credit { color: #9de6c0; margin-top: 16px; }
+.sll-footer .sll-project-credit { margin-bottom: -10px; }
+:is(.sll-editor, .sll-actions, .sll-intro) :focus-visible, .sll-launch:focus-visible, .sll-project-credit:focus-visible {
+    outline: 2px solid currentColor; outline-offset: 2px;
+}
+
+/* A native dialog isolates the editing controls from Yew page navigation. */
+dialog.sll-editor {
+    box-sizing: border-box;
+    padding: 0;
+    width: min(100%, 520px);
+    max-width: 100vw;
+    max-height: 96dvh;
+    height: 820px;
+    margin: auto;
+    background: var(--pwt-color-surface);
+    color: var(--pwt-color-on-surface);
+    border: 1px solid var(--pwt-color-border);
+    border-radius: 20px;
+    font: 15px/1.4 var(--sll-font, system-ui);
+    overflow: hidden;
+}
+dialog.sll-editor[open] { display: flex; flex-direction: column; }
+.sll-editor::backdrop { background: rgb(0 0 0 / 55%); }
+.sll-editor > :is(header, footer) { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; }
+.sll-editor > header { border-bottom: 1px solid var(--pwt-color-border); }
+.sll-editor > footer { border-top: 1px solid var(--pwt-color-border); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+.sll-editor > header h2 { font: 650 18px/1.25 var(--sll-font, system-ui); margin: 0; margin-inline-end: auto; }
+.sll-editor > header button { padding-inline: 9px; font-size: 15px; }
+.sll-settings { margin-top: 18px; }
+.sll-editor-body { padding: 14px 18px; flex: 1; overflow: auto; overscroll-behavior: contain; }
+.sll-editor-note { font-size: 14px; margin: 0; padding: 6px 16px; overflow-wrap: anywhere; max-height: 22dvh; overflow: auto; }
+.sll-editor fieldset { padding: 0; margin: 0; border: none; min-width: 0; }
+.sll-editor legend, .sll-settings h3 { font-size: 17px; font-weight: 650; padding: 0; margin: 0 0 4px; }
+.sll-settings h3 { margin-top: 18px; }
+.sll-editor .sll-field { display: flex; flex-direction: column; gap: 5px; margin: 12px 0; font-size: 14px; }
+.sll-field:has(input:is([type="checkbox"], [type="color"])) { flex-direction: row; justify-content: space-between; align-items: center; }
+.sll-field :is(input, select) { width: 100%; min-width: 0; max-width: 100%; }
+.sll-field input[type="text"] { cursor: text; }
+.sll-field input[type="checkbox"] { flex: none; width: 24px; height: 24px; margin: 0 10px; accent-color: var(--pwt-color-primary); }
+.sll-field input[type="color"] { width: 76px; height: 44px; padding: 2px 4px; }
+.sll-editor details { margin: 12px 0; border-block: 1px solid var(--pwt-color-border); }
+.sll-editor summary { cursor: pointer; padding: 14px 0; }
+.sll-swatches { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sll-editor .sll-preset { text-align: start; font-size: 14px; }
+.sll-editor .sll-preset[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--pwt-color-primary); }
+.sll-preset::before { content: ''; display: inline-block; width: 13px; height: 13px; background: var(--swatch); border-radius: 50%; margin-inline-end: 8px; vertical-align: middle; border: 1px solid var(--pwt-color-border); }
+.sll-editor .sll-save { background: var(--pwt-color-primary); color: var(--pwt-color-on-primary); border-color: transparent; min-width: 100px; }
+.sll-editor :disabled:not(fieldset), .sll-settings:disabled, .sll-passkey:disabled { opacity: .6; cursor: default; }
+.sll-editor .sll-full { font-size: 15px; }
+.sll-mini { padding: 14px; border-radius: 14px; text-align: center; overflow-wrap: anywhere; }
+.sll-mini[data-mode="branded"] { background-color: var(--pm-bg); color: var(--pm-text); }
+.sll-mini[data-mode="native"] {
+    --pm-surface: var(--pwt-color-surface);
+    --pm-text: var(--pwt-color-on-surface);
+    --pm-muted: var(--pm-text);
+    --pm-accent: var(--pwt-color-primary);
+    --pm-accent-text: var(--pm-text);
+    --pm-border: var(--pwt-color-border);
+    --pm-on-accent: var(--pwt-color-on-primary);
+    background: var(--pwt-color-neutral);
+}
+.sll-mini-card { background: var(--pm-surface); border: 1px solid var(--pm-border); color: var(--pm-text); border-radius: 12px; padding: 12px; }
+.sll-mini .sll-intro img { height: 44px; margin-bottom: 6px; }
+.sll-mini .sll-intro img.sll-small-logo { height: 28px; }
+.sll-mini .sll-intro h3 { font-size: 21px; margin: 4px 0; }
+.sll-mini .sll-intro p { font-size: 12px; }
+.sll-mini .sll-intro { margin: 0; }
+.sll-mini :is(small, span) { display: block; font-size: 11px; }
+.sll-mini > small { margin-top: 10px; color: var(--pwt-color-on-neutral); font-size: 13px; }
+.sll-mini .sll-project-credit { font-size: 11px; padding: 4px 0; }
+.sll-example { margin: 10px 0; padding: 6px; border-radius: 7px; background: var(--pm-accent); color: var(--pm-on-accent); }
+@media (max-width: 540px) {
+    dialog.sll-editor { height: 100dvh; max-height: 100dvh; border: none; border-radius: 0; }
+}
+@media (max-height: 500px) {
+    .sll-editor > :is(header, footer) { padding-block: 4px; }
+    .sll-intro img { height: 46px; }
+    :root[data-sll-mobile] div:has(> form[data-sll-login]) { padding-block: 8px; }
+}

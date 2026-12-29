@@ -201,7 +201,7 @@ for my $name (sort keys %METHODS) {
     is($METHODS{$name}->{parameters}->{additionalProperties}, 0, "$name rejects unknown request fields");
 }
 my $status = call_api('status');
-is($status->{version}, '0.2-beta', 'public status version');
+is($status->{version}, '0.3-beta', 'public status version');
 ok($status->{secondary_removal}, 'resident backend advertises protected secondary-removal support');
 ok($status->{per_user_mode}, 'resident backend advertises actual per-user mode enforcement');
 ok($status->{supported} && $status->{primary_passkeys}, 'public capability status');

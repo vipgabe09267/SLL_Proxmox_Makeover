@@ -4,7 +4,8 @@ from pathlib import Path
 
 FILES = ('README.md', 'LICENSE', 'NOTICE', 'SECURITY.md', 'VERSION', '.gitignore',
          'config.json', 'login-passkeys.js', 'native-security.js', 'makeover.js',
-         'makeover.css', 'southland.js', 'southland.css', 'sls-proxmox-branding',
+         'makeover.css', 'makeover-common.js', 'mobile.js', 'mobile.css',
+         'southland.js', 'southland.css', 'sls-proxmox-branding',
          'sll-pveproxy', 'sll-pvedaemon', 'install.sh', 'bootstrap.sh')
 DIRECTORIES = ('PVE', 'SLL', 'assets', 'scripts', 'systemd', 'hooks', 'tests',
                'docs', 'tools', '.github')

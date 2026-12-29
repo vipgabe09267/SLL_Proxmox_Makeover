@@ -19,7 +19,7 @@ use PVE::SafeSyslog;
 use PVE::Tools;
 use base qw(PVE::RESTHandler);
 
-our $VERSION = '0.2-beta';
+our $VERSION = '0.3-beta';
 our $AUTH_HOOK_INSTALLED = 0;
 my $CORE = '/usr/local/libexec/proxmox-makeover/passkeys.py';
 my $LOCK = '/var/lib/proxmox-makeover/control.lock';

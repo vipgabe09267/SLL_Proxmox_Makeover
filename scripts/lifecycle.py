@@ -33,7 +33,7 @@ _release_module = importlib.util.module_from_spec(_release_spec)
 _release_spec.loader.exec_module(_release_module)
 selected_release_inputs = _release_module.selected_inputs
 
-VERSION = '0.2-beta'
+VERSION = '0.3-beta'
 STATE = '/var/lib/proxmox-makeover'
 MANIFEST = STATE + '/manifest.json'
 PENDING = STATE + '/staged.json'
@@ -321,6 +321,9 @@ def payload(source):
         '/usr/local/share/sls-proxmox-branding/assets/southland.js': ('southland.js', 0o644),
         '/usr/local/share/sls-proxmox-branding/makeover/makeover.css': ('makeover.css', 0o644),
         '/usr/local/share/sls-proxmox-branding/makeover/makeover.js': ('makeover.js', 0o644),
+        '/usr/local/share/sls-proxmox-branding/makeover/makeover-common.js': ('makeover-common.js', 0o644),
+        '/usr/local/share/sls-proxmox-branding/makeover/mobile.js': ('mobile.js', 0o644),
+        '/usr/local/share/sls-proxmox-branding/makeover/mobile.css': ('mobile.css', 0o644),
         '/usr/local/share/sls-proxmox-branding/makeover/native-security.js': ('native-security.js', 0o644),
         '/usr/local/share/sls-proxmox-branding/makeover/login-passkeys.js': ('login-passkeys.js', 0o644),
         DROPINS[0]: ('systemd/pveproxy-sll-makeover.conf', 0o644),
@@ -480,6 +483,18 @@ def restore_preferences(layout, preferences, reason):
     current = dict(preferences)
     config_bytes = current.get(CONFIG)
     program = layout.path(HELPER)
+    if config_bytes and program.exists():
+        config = json.loads(config_bytes)
+        prior = program.read_bytes()
+        keys = [key for key in ('mobile_branding', 'login_backdrop', 'login_logo', 'hide_subscription_notice')
+                if key.encode() not in prior]
+        if any(key in config for key in keys):
+            retained = STATE + '/retained/' + stamp() + '/config-v03.json'
+            layout.write(retained, config_bytes, 0o600)
+            for key in keys:
+                config.pop(key, None)
+            current[CONFIG] = config_bytes = (json.dumps(config, indent=2) + '\n').encode()
+            print(f'{reason}: retained newer UI settings at {layout.path(retained)}.')
     if config_bytes and program.exists() and b'appearance_mode' not in program.read_bytes():
         config = json.loads(config_bytes)
         if 'appearance_mode' in config or config.get('website_url') == '':
@@ -791,6 +806,7 @@ def install(layout, source, activate, southland=False):
                 # even when installation does not overwrite a single byte of it.
                 transaction = snapshot(layout, [*files, '/etc/sls-proxmox-branding.disabled'], 'install')
         changed = False
+        overlay_applied = False
         try:
             with layout.presentation_locked(), layout.legacy_overlay_locked():
                 ensure_no_helper_processes(layout)
@@ -810,6 +826,7 @@ def install(layout, source, activate, southland=False):
                     for module in ('PVE/API2/SLLCustoms.pm', 'PVE/API2/SLLPasskeys.pm', 'SLL/Makeover/Bootstrap.pm'):
                         run(['perl', '-I/usr/local/lib/site_perl', '-c', '/usr/local/lib/site_perl/' + module])
                 print(helper_locked(layout, '--enable'), end='')
+                overlay_applied = True
             layout.release_legacy_overlay()
             if layout.live:
                 restart_daemons(layout)
@@ -835,7 +852,9 @@ def install(layout, source, activate, southland=False):
             errors = []
             with layout.presentation_locked():
                 had_helper = transaction['files'].get(HELPER) is not None
-                if not had_helper and layout.path(HELPER).exists():
+                # Older helpers reject newer manifest entries. Unwind the new
+                # presentation first, then let the restored helper rebuild it.
+                if (overlay_applied or not had_helper) and layout.path(HELPER).exists():
                     try:
                         helper_locked(layout, '--remove')
                     except Exception as error:

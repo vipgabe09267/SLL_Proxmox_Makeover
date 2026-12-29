@@ -4,6 +4,7 @@ import argparse
 import base64
 import contextlib
 import fcntl
+import gettext
 import hashlib
 import io
 import json
@@ -18,10 +19,11 @@ from urllib.parse import urlsplit
 import warnings
 import zlib
 
-VERSION = '0.2-beta'
+VERSION = '0.3-beta'
 BEGIN = '<!-- BEGIN SOUTHLAND BRANDING -->'
 END = '<!-- END SOUTHLAND BRANDING -->'
 TEMPLATE = '/usr/share/pve-manager/index.html.tpl'
+MOBILE_TEMPLATE = '/usr/share/pve-yew-mobile-gui/index.html.tpl'
 MANAGER = '/usr/share/pve-manager'
 WIDGETS = '/usr/share/javascript/proxmox-widget-toolkit'
 MAKEOVER_CONFIG = '/etc/sll-proxmox-makeover/config.json'
@@ -39,6 +41,8 @@ DEFAULT_MAKEOVER_CONFIG = {
     'login_subtitle': 'Sign in to manage your infrastructure.',
     'footer_text': 'Southland Labs', 'website_url': 'https://southlandlabs.dev/',
     'show_storage_panel': True, 'update_safe': True,
+    'hide_subscription_notice': False,
+    'mobile_branding': True, 'login_backdrop': 'glow', 'login_logo': 'standard',
     'fonts': {'login': 'default', 'dashboard': 'default'},
     'colors': {'background': '#141716', 'surface': '#1b201e', 'raised': '#242b26',
                'border': '#343c36', 'accent': '#d5b98c', 'secondary': '#bac8ad',
@@ -102,6 +106,15 @@ def strip_block(template):
     return clean
 
 
+def with_overlay(clean, block):
+    if len(re.findall(r'</head\s*>', clean, re.I)) != 1:
+        raise RuntimeError('Unsupported current Proxmox template; cannot insert a reversible overlay.')
+    updated, count = re.subn(r'(?im)^[ \t]*</head\s*>', lambda match: block + match.group(), clean)
+    if count != 1:
+        raise RuntimeError('Unsupported current Proxmox template; cannot insert a reversible overlay.')
+    return updated.encode()
+
+
 def validate_config(config):
     if not isinstance(config, dict):
         raise RuntimeError('Makeover configuration must be a JSON object.')
@@ -116,6 +129,10 @@ def validate_config(config):
     # Pre-font schema-2 files remain valid, without rewriting operator files.
     config.setdefault('fonts', dict(DEFAULT_MAKEOVER_CONFIG['fonts']))
     config.setdefault('appearance_mode', 'branded')
+    for key in ('mobile_branding', 'login_backdrop', 'login_logo', 'hide_subscription_notice'):
+        config.setdefault(key, DEFAULT_MAKEOVER_CONFIG[key])
+    if config['login_backdrop'] not in ('plain', 'glow', 'grid') or config['login_logo'] not in ('standard', 'compact', 'hidden'):
+        raise RuntimeError('Unknown login backdrop or logo size.')
     if config['appearance_mode'] not in ('native', 'follow', 'branded'):
         raise RuntimeError('Unknown appearance mode.')
     if set(config) != set(DEFAULT_MAKEOVER_CONFIG):
@@ -139,7 +156,7 @@ def validate_config(config):
         valid = False
     if url and (not valid or '\\' in url):
         raise RuntimeError('Makeover website must be a safe HTTPS URL.')
-    for key in ('show_storage_panel', 'update_safe'):
+    for key in ('show_storage_panel', 'update_safe', 'mobile_branding', 'hide_subscription_notice'):
         if type(config[key]) is not bool:
             raise RuntimeError(f'Makeover {key} must be boolean.')
     fonts = config['fonts']
@@ -218,6 +235,55 @@ def validate_png(data, kind):
             if image.size != (width, height):
                 raise RuntimeError('PNG decoder dimension mismatch.')
     return {'width': width, 'height': height, 'bytes': len(data), 'sha256': digest(data)}
+
+
+def external_notice_patch(local):
+    """Adapt the Community Scripts post-pve-install.sh WEB_JS and MOBILE_TPL
+    NoMoreNagging guards for diagnostics only. See NOTICE for the MIT license.
+    """
+    found = []
+    for ui, name in (('desktop', WIDGETS + '/proxmoxlib.js'), ('mobile', MOBILE_TEMPLATE)):
+        try:
+            path = local(name)
+            if not path.is_file():
+                continue
+            content = read_bytes(path)
+            if b'NoMoreNagging' in content or (ui == 'mobile' and b'MANAGED BLOCK FOR MOBILE NAG' in content):
+                found.append(ui)
+        except (OSError, RuntimeError):
+            continue
+    return found
+
+
+def mobile_notice_labels(local):
+    """Use the node's own Yew translations to match just the subscription prompt."""
+    titles = ('No valid subscription', 'You have at least one node without subscription.')
+    button = 'Continue'
+    labels = {(title, button) for title in titles}
+    catalogs = local('/usr/share/pve-yew-mobile-i18n')
+    for path in sorted(catalogs.glob('pve-yew-mobile-catalog-*.mo'))[:128]:
+        try:
+            catalog = gettext.GNUTranslations(io.BytesIO(read_bytes(path, 1024 * 1024)))
+            for title in titles:
+                pair = (catalog.gettext(title), catalog.gettext(button))
+                if all(0 < len(text) <= 512 for text in pair):
+                    labels.add(pair)
+        except (OSError, RuntimeError, ValueError, LookupError, struct.error):
+            # An unsupported translation leaves the native dialog visible.
+            continue
+    return sorted(labels)
+
+
+def mobile_artwork(data, bounds):
+    """Make a bounded PNG without carrying uploaded ancillary data to phones."""
+    from PIL import Image
+    with Image.open(io.BytesIO(data), formats=['PNG']) as image:
+        image.thumbnail(bounds, Image.Resampling.LANCZOS)
+        pixels = image.convert('RGBA')
+        pixels.info.clear()
+        output = io.BytesIO()
+        pixels.save(output, 'PNG')
+        return output.getvalue()
 
 
 @contextlib.contextmanager
@@ -312,11 +378,13 @@ def main():
         report = stack.enter_context(automatic_result(local(CONTROL_STATE))) if args.automatic else {}
         manifest = json.loads(read_bytes(manifest_file)) if manifest_file.exists() else {}
         allowed_targets = {
-            TEMPLATE, WIDGETS + '/images/proxmox_logo.svg',
+            TEMPLATE, MOBILE_TEMPLATE, WIDGETS + '/images/proxmox_logo.svg',
             *(MANAGER + '/' + name for name in (
                 'images/SLS_Proxmox.png', 'images/SLS_Proxmox_Favicon.png',
+                'images/sll-mobile-logo.png', 'images/sll-mobile-icon.png',
                 'images/proxmox_logo.png', 'images/logo-128.png',
                 'css/southland.css', 'css/sll-makeover.css',
+                'css/sll-mobile.css', 'js/sll-mobile.js', 'js/sll-makeover-common.js',
                 'css/sls-dm-sans.ttf', 'css/sls-oxanium.ttf',
                 'js/southland.js', 'js/sll-makeover.js', 'js/sll-makeover-config.js')),
         }
@@ -337,14 +405,17 @@ def main():
             print(json.dumps({'status': 'disabled', 'version': VERSION}))
             return 0
         if args.remove:
-            current_template = local(TEMPLATE)
-            if current_template.exists():
-                current = read_bytes(current_template).decode()
-                clean = strip_block(current)
-                if clean != current:
-                    atomic(current_template, clean.encode())
+            # Validate both marker pairs and all backup hashes before removing
+            # either UI. Keep unrelated integrations in the current templates.
+            removals = {}
+            for name in (TEMPLATE, MOBILE_TEMPLATE):
+                if name in manifest and local(name).exists():
+                    current = read_bytes(local(name)).decode()
+                    clean = strip_block(current)
+                    if clean != current:
+                        removals[local(name)] = (clean.encode(), stat.S_IMODE(local(name).stat().st_mode))
             for destination, entry in manifest.items():
-                if destination == TEMPLATE:
+                if destination in (TEMPLATE, MOBILE_TEMPLATE):
                     continue
                 target = local(destination)
                 if not target.exists():
@@ -356,11 +427,30 @@ def main():
                 if original:
                     if not re.fullmatch('[a-f0-9]{64}', original):
                         raise RuntimeError('Unsafe manifest backup identifier.')
-                    atomic(target, read_bytes(no_symlinks(state / 'backups' / original)), entry.get('original_mode', 0o644))
+                    data = read_bytes(no_symlinks(state / 'backups' / original))
+                    if digest(data) != original:
+                        raise RuntimeError('Presentation backup integrity check failed.')
+                    removals[target] = (data, entry.get('original_mode', 0o644))
                 else:
-                    target.unlink()
-            atomic(disabled, b'Disabled by Proxmox Makeover\n')
-            manifest_file.unlink(missing_ok=True)
+                    removals[target] = (None, None)
+            removals[disabled] = (b'Disabled by Proxmox Makeover\n', 0o644)
+            removals[manifest_file] = (None, None)
+            undo = []
+            try:
+                for target, (data, mode) in removals.items():
+                    old = (read_bytes(target), stat.S_IMODE(target.stat().st_mode)) if target.exists() else (None, None)
+                    undo.append((target, *old))
+                    if data is None:
+                        target.unlink(missing_ok=True)
+                    else:
+                        atomic(target, data, mode)
+            except Exception:
+                for target, data, mode in reversed(undo):
+                    if data is None:
+                        target.unlink(missing_ok=True)
+                    else:
+                        atomic(target, data, mode)
+                raise
             print('Presentation removed; configuration and backups retained.')
             return 0
         config = load_makeover_config(local(MAKEOVER_CONFIG))
@@ -372,8 +462,14 @@ def main():
         makeover_source = local(MAKEOVER_SOURCE)
         template = read_bytes(local(TEMPLATE)).decode()
         clean = strip_block(template)
-        if len(re.findall(r'</head\s*>', clean, re.I)) != 1 or '/pve2/js/pvemanagerlib.js' not in clean:
+        if '/pve2/js/pvemanagerlib.js' not in clean:
             raise RuntimeError('Unsupported current Proxmox template; no files changed. Use native UI and review this update.')
+        templates = {TEMPLATE: clean}
+        if local(MOBILE_TEMPLATE).exists():
+            mobile = strip_block(read_bytes(local(MOBILE_TEMPLATE)).decode())
+            if not all(marker in mobile for marker in ('pve-yew-mobile-gui_bundle.js', 'pve-yew-mobile-gui_bg.wasm', 'Proxmox =')):
+                raise RuntimeError('Unsupported Proxmox mobile template; no files changed. Review the mobile package.')
+            templates[MOBILE_TEMPLATE] = mobile
         native_js = read_bytes(local(MANAGER + '/js/pvemanagerlib.js'), 32 * 1024 * 1024).decode()
         for name in ('PVE.window.LoginWindow', 'PVE.node.Summary', 'PVE.node.StatusView'):
             if not re.search(r'Ext\.define\([\'"]' + re.escape(name) + r'[\'"]', native_js):
@@ -386,11 +482,15 @@ def main():
         logo = validate_png(files['SLS_Proxmox.png'], 'logo')
         icon = validate_png(files['SLS_Proxmox_Favicon.png'], 'favicon')
         makeover_files = {name: read_bytes(makeover_source / name)
-                          for name in ('login-passkeys.js', 'native-security.js', 'makeover.js', 'makeover.css')}
+                          for name in ('login-passkeys.js', 'native-security.js', 'makeover.js', 'makeover.css',
+                                       'makeover-common.js', 'mobile.js', 'mobile.css')}
         # One existing tag loads primary login and native security before the
         # editor. All three modules remain independently reviewable on disk.
         makeover_bundle = b'\n;\n'.join(makeover_files[name] for name in ('login-passkeys.js', 'native-security.js', 'makeover.js'))
-        config_json = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+        public_config = dict(config)
+        if config['hide_subscription_notice'] and MOBILE_TEMPLATE in templates:
+            public_config['mobile_notice_labels'] = mobile_notice_labels(local)
+        config_json = json.dumps(public_config, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
         safe_json = config_json.replace('<', '\\u003c').replace('>', '\\u003e').replace('&', '\\u0026')
         config_js = ('/* Generated by Proxmox Makeover; presentation data only. */\nwindow.SLLMakeoverConfig = Object.freeze(' + safe_json + ');\n').encode()
         version_inputs = dict(files)
@@ -405,6 +505,7 @@ def main():
     <link rel="apple-touch-icon" href="/pve2/images/SLS_Proxmox_Favicon.png?v={version}" />
     <meta name="theme-color" content="{config['colors']['background']}" />
     <script src="/pve2/js/sll-makeover-config.js?v={version}"></script>
+    <script src="/pve2/js/sll-makeover-common.js?v={version}"></script>
     <script src="/pve2/js/southland.js?v={version}"></script>
     <script src="/pve2/js/sll-makeover.js?v={version}"></script>
     {END}
@@ -415,9 +516,13 @@ def main():
         if mode == 'native':
             block = ''.join(line for line in block.splitlines(keepends=True) if not any(
                 item in line for item in ('southland.css', 'js/southland.js', 'rel="icon"', 'apple-touch-icon', 'name="theme-color"')))
-        updated_template, inserted = re.subn(r'(?im)^[ \t]*</head\s*>', lambda match: block + match.group(), clean)
-        if inserted != 1:
-            raise RuntimeError('Unsupported current Proxmox template; cannot insert a reversible overlay.')
+        mobile_block = f'''  {BEGIN}
+  <link rel="stylesheet" href="/pve2/css/sll-mobile.css?v={version}" />
+  <script defer src="/pve2/js/sll-makeover-config.js?v={version}"></script>
+  <script defer src="/pve2/js/sll-makeover-common.js?v={version}"></script>
+  <script defer src="/pve2/js/sll-mobile.js?v={version}"></script>
+  {END}
+'''
         encoded = base64.b64encode(files['SLS_Proxmox.png']).decode()
         # Fixed wrapper only: uploads can never supply SVG markup.
         logo_svg = (f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{logo["width"]}" height="{logo["height"]}" viewBox="0 0 {logo["width"]} {logo["height"]}">'
@@ -425,6 +530,8 @@ def main():
         planned = {
             MANAGER + '/images/SLS_Proxmox.png': files['SLS_Proxmox.png'],
             MANAGER + '/images/SLS_Proxmox_Favicon.png': files['SLS_Proxmox_Favicon.png'],
+            MANAGER + '/images/sll-mobile-logo.png': mobile_artwork(files['SLS_Proxmox.png'], (768, 240)),
+            MANAGER + '/images/sll-mobile-icon.png': mobile_artwork(files['SLS_Proxmox_Favicon.png'], (128, 128)),
             MANAGER + '/images/proxmox_logo.png': files['SLS_Proxmox.png'],
             MANAGER + '/images/logo-128.png': files['SLS_Proxmox_Favicon.png'],
             WIDGETS + '/images/proxmox_logo.svg': logo_svg,
@@ -433,10 +540,15 @@ def main():
             MANAGER + '/css/sll-makeover.css': makeover_files['makeover.css'],
             MANAGER + '/js/sll-makeover.js': makeover_bundle,
             MANAGER + '/js/sll-makeover-config.js': config_js,
+            MANAGER + '/js/sll-makeover-common.js': makeover_files['makeover-common.js'],
+            MANAGER + '/js/sll-mobile.js': makeover_files['mobile.js'],
+            MANAGER + '/css/sll-mobile.css': makeover_files['mobile.css'],
             MANAGER + '/css/sls-dm-sans.ttf': files['fonts/dm-sans.ttf'],
             MANAGER + '/css/sls-oxanium.ttf': files['fonts/oxanium.ttf'],
-            TEMPLATE: updated_template.encode(),
+            TEMPLATE: with_overlay(clean, block),
         }
+        if MOBILE_TEMPLATE in templates:
+            planned[MOBILE_TEMPLATE] = with_overlay(templates[MOBILE_TEMPLATE], mobile_block)
         if mode == 'native':
             for name in (MANAGER + '/images/proxmox_logo.png', MANAGER + '/images/logo-128.png', WIDGETS + '/images/proxmox_logo.svg'):
                 # Leave untouched vendor files alone; undo only our own previous replacements.
@@ -451,7 +563,14 @@ def main():
         changed = [path for path, data in planned.items()
                    if (read_bytes(local(path)) if local(path).exists() else None) != data]
         if args.check or args.dry_run:
-            print(json.dumps({'status': 'repair-needed' if changed else 'ok', 'version': version, 'release': VERSION, 'update_safe': config['update_safe'], 'changed': changed}, indent=2))
+            mobile_dependencies = ('sll-mobile', 'sll-makeover-common.js', 'sll-makeover-config.js',
+                                   'sls-dm-sans.ttf', 'sls-oxanium.ttf')
+            mobile_status = 'not installed' if MOBILE_TEMPLATE not in templates else (
+                'repair-needed' if any(path == MOBILE_TEMPLATE or Path(path).name.startswith(mobile_dependencies)
+                                       for path in changed) else 'ok')
+            print(json.dumps({'status': 'repair-needed' if changed else 'ok', 'version': version, 'release': VERSION,
+                              'external_notice_patch': external_notice_patch(local),
+                              'update_safe': config['update_safe'], 'mobile': mobile_status, 'changed': changed}, indent=2))
             return 1 if changed and args.check else 0
         if not changed:
             report['outcome'] = 'already current'
@@ -469,7 +588,7 @@ def main():
                 old_mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644
                 entry = dict(manifest.get(destination, {}))
                 if current is not None and digest(current) != entry.get('installed'):
-                    original = clean.encode() if destination == TEMPLATE else current
+                    original = templates[destination].encode() if destination in templates else current
                     original_hash = digest(original)
                     if not (backups / original_hash).exists():
                         atomic(backups / original_hash, original, 0o600)
@@ -486,7 +605,7 @@ def main():
                 if planned[destination] is None:
                     target.unlink()
                 else:
-                    atomic(target, planned[destination])
+                    atomic(target, planned[destination], old_mode if destination in templates else 0o644)
         except Exception as error:
             failures = []
             for target, old, mode in reversed(undo):

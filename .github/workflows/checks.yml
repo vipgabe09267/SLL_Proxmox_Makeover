@@ -23,9 +23,12 @@ jobs:
           bash -n install.sh
           bash -n bootstrap.sh
           node --check makeover.js
+          node --check makeover-common.js
+          node --check mobile.js
           node --check login-passkeys.js
           node --check native-security.js
           node --check southland.js
+          for test in tests/*.cjs; do node --check "$test"; done
           python3 -m py_compile sls-proxmox-branding scripts/lifecycle.py scripts/release_inputs.py scripts/passkeys.py tools/build-release.py
       - name: API fault and validation tests
         run: |

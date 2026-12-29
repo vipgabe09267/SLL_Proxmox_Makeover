@@ -33,7 +33,8 @@ def fixture(root):
     for name in ('images/proxmox_logo.png', 'images/logo-128.png'):
         put(helper.MANAGER + '/' + name, b'current native PNG')
     put(helper.WIDGETS + '/images/proxmox_logo.svg', b'<svg>current native SVG</svg>')
-    for name in ('login-passkeys.js', 'native-security.js', 'makeover.js', 'makeover.css'):
+    for name in ('login-passkeys.js', 'native-security.js', 'makeover.js', 'makeover.css',
+                 'makeover-common.js', 'mobile.js', 'mobile.css'):
         put(helper.MAKEOVER_SOURCE + '/' + name, (REPO / name).read_bytes())
     for name in ('SLS_Proxmox.png', 'SLS_Proxmox_Favicon.png'):
         put('/usr/local/share/sls-proxmox-branding/assets/' + name, (REPO / 'assets' / name).read_bytes())
@@ -104,6 +105,139 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(native_js.read_bytes(), before)
         self.run_helper()
         self.assertEqual((self.root / helper.TEMPLATE.lstrip('/')).read_text(), template)
+
+    def mobile_template(self):
+        target = self.root / helper.MOBILE_TEMPLATE.lstrip('/')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('<html><head>\n<script>Proxmox = {};</script>\n</head>\n'
+                          '<body><!-- external sign-in -->\n<script type="module">'
+                          'import init from "/js/pve-yew-mobile-gui_bundle.js";'
+                          'init("/js/pve-yew-mobile-gui_bg.wasm");</script></body></html>\n')
+        return target
+
+    def test_yew_repair_and_removal_preserve_current_package_and_sign_in(self):
+        mobile = self.mobile_template()
+        original = mobile.read_text()
+        self.run_helper()
+        self.assertEqual(helper.strip_block(mobile.read_text()), original)
+        self.assertEqual(mobile.read_text().count('sll-mobile.js'), 1)
+        self.assertNotIn('southland.js', mobile.read_text())
+        self.assertEqual(json.loads(self.run_helper('--check').stdout)['mobile'], 'ok')
+        replacement = original.replace('external sign-in', 'new vendor page and sign-in')
+        mobile.write_text(replacement)
+        self.assertEqual(json.loads(self.run_helper('--check', expected=1).stdout)['mobile'], 'repair-needed')
+        self.run_helper('--automatic')
+        self.assertEqual(helper.strip_block(mobile.read_text()), replacement)
+        self.run_helper('--remove')
+        self.assertEqual(mobile.read_text(), replacement)
+        for path in ('js/sll-mobile.js', 'css/sll-mobile.css', 'js/sll-makeover-common.js',
+                     'images/sll-mobile-icon.png', 'images/sll-mobile-logo.png'):
+            self.assertFalse((self.root / helper.MANAGER.lstrip('/') / path).exists())
+
+    def test_incompatible_yew_stops_before_desktop_changes(self):
+        target = self.mobile_template()
+        original = target.read_text()
+        desktop = self.root / helper.TEMPLATE.lstrip('/')
+        baseline = desktop.read_bytes()
+        for source in (original.replace('pve-yew-mobile-gui_bundle.js', 'next-app.js'),
+                       original + helper.BEGIN, original + '</head>'):
+            target.write_text(source)
+            self.run_helper(expected=1)
+            self.assertEqual(target.read_text(), source)
+            self.assertEqual(desktop.read_bytes(), baseline)
+
+    def test_mobile_health_includes_shared_files_and_artwork(self):
+        self.mobile_template()
+        self.run_helper()
+        for name in ('js/sll-makeover-common.js', 'js/sll-makeover-config.js', 'images/sll-mobile-icon.png',
+                     'images/sll-mobile-logo.png', 'css/sls-oxanium.ttf'):
+            path = self.root / helper.MANAGER.lstrip('/') / name
+            path.unlink()
+            self.assertEqual(json.loads(self.run_helper('--check', expected=1).stdout)['mobile'], 'repair-needed')
+            self.run_helper()
+            self.assertTrue(path.is_file())
+
+    def test_notice_opt_in_and_external_patch_reporting(self):
+        mobile = self.mobile_template()
+        toolkit = self.root / helper.WIDGETS.lstrip('/') / 'proxmoxlib.js'
+        toolkit.write_text("const marker = 'NoMoreNagging';\n")
+        mobile.write_text(mobile.read_text().replace('</body>', '<!-- NoMoreNagging --></body>'))
+        before = mobile.read_text()
+        generated = self.root / helper.MANAGER.lstrip('/') / 'js/sll-makeover-config.js'
+        self.run_helper()
+        self.assertIn('"hide_subscription_notice":false', generated.read_text())
+        self.assertNotIn('mobile_notice_labels', generated.read_text())
+        self.assertEqual(json.loads(self.run_helper('--check').stdout)['external_notice_patch'], ['desktop', 'mobile'])
+        self.config(hide_subscription_notice=True)
+        self.run_helper('--check', expected=1)
+        self.run_helper('--automatic')
+        self.assertIn('"hide_subscription_notice":true', generated.read_text())
+        self.assertIn('No valid subscription', generated.read_text())
+        self.assertIn('You have at least one node without subscription.', generated.read_text())
+        self.config(hide_subscription_notice=False)
+        self.run_helper()
+        self.assertNotIn('mobile_notice_labels', generated.read_text())
+        self.run_helper('--remove')
+        self.assertEqual(mobile.read_text(), before)
+        self.assertEqual(toolkit.read_text(), "const marker = 'NoMoreNagging';\n")
+
+    def test_mobile_options_and_credit_are_bounded(self):
+        for value in [None, 0, 1, 'true', 'false', [], {}]:
+            with self.subTest(value=value), self.assertRaises(RuntimeError):
+                helper.validate_config({**helper.DEFAULT_MAKEOVER_CONFIG, 'hide_subscription_notice': value})
+        for key, value in [('mobile_branding', 1), ('login_backdrop', 'url(https://example.org/)'),
+                           ('login_logo', None), ('show_credit', False), ('credit_url', 'https://example.org/')]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                helper.validate_config({**helper.DEFAULT_MAKEOVER_CONFIG, key: value})
+        for backdrop in ('glow', 'plain', 'grid'):
+            for size in ('standard', 'compact', 'hidden'):
+                config = {**helper.DEFAULT_MAKEOVER_CONFIG, 'login_backdrop': backdrop, 'login_logo': size}
+                self.assertEqual(helper.validate_config(config), config)
+
+    def test_mobile_artwork_uses_bounded_local_png_files(self):
+        self.mobile_template()
+        self.run_helper()
+        for name, bounds in [('logo', (768, 240)), ('icon', (128, 128))]:
+            path = self.root / helper.MANAGER.lstrip('/') / f'images/sll-mobile-{name}.png'
+            from PIL import Image
+            with Image.open(path) as image:
+                image.load()
+                self.assertEqual(image.format, 'PNG')
+                self.assertLessEqual(image.width, bounds[0])
+                self.assertLessEqual(image.height, bounds[1])
+                self.assertEqual(image.info, {})
+
+    def test_partial_removal_restores_both_interfaces(self):
+        mobile = self.mobile_template()
+        self.run_helper()
+        before = {path: path.read_bytes() for path in (self.root / 'usr/share').rglob('*') if path.is_file()}
+        actual = helper.atomic
+        failed = False
+
+        def interrupted(path, data, mode=0o644):
+            nonlocal failed
+            if path == mobile and not failed:
+                failed = True
+                raise OSError('simulated write failure')
+            return actual(path, data, mode)
+
+        with patch.object(helper.sys, 'argv', ['helper', '--root', str(self.root), '--remove']), \
+             patch.object(helper, 'atomic', interrupted), self.assertRaisesRegex(OSError, 'simulated write failure'):
+            helper.main()
+        for path, data in before.items():
+            self.assertEqual(path.read_bytes(), data)
+        self.run_helper('--check')
+
+    def test_remove_checks_originals_before_writing_either_template(self):
+        mobile = self.mobile_template()
+        self.run_helper()
+        state = self.root / 'var/lib/sls-proxmox-branding'
+        saved = json.loads((state / 'manifest.json').read_text())
+        artwork = saved[helper.MANAGER + '/images/logo-128.png']
+        (state / 'backups' / artwork['original']).write_bytes(b'corrupt')
+        self.run_helper('--remove', expected=1)
+        for name in (self.root / helper.TEMPLATE.lstrip('/'), mobile):
+            self.assertIn(helper.BEGIN, name.read_text())
 
     def test_fonts_are_local_preserved_by_repair_and_removed_with_overlay(self):
         self.config(fonts={'login': 'dm-sans', 'dashboard': 'oxanium'})
@@ -267,12 +401,14 @@ class HelperTests(unittest.TestCase):
         config['schema_version'] = 1
         del config['update_safe']
         del config['fonts']
+        del config['hide_subscription_notice']
         path = self.root / helper.MAKEOVER_CONFIG.lstrip('/')
         path.write_text(json.dumps(config))
         before = path.read_bytes()
         self.run_helper()
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(helper.load_makeover_config(path)['update_safe'], True)
+        self.assertIs(helper.load_makeover_config(path)['hide_subscription_notice'], False)
 
     def test_remove_preserves_external_asset_changes(self):
         self.run_helper()

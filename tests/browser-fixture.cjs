@@ -4,8 +4,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
+function mobileHtml(mode, user) {
+    const runtime = { Setup: { auth_cookie_name: 'PVEAuthCookie' }, defaultLang: 'en', NodeName: 'preview',
+        UserName: mode === 'login' ? '' : user, CSRFPreventionToken: 'offline-fixture', ConsentText: '',
+        i18nVersion: 'test', uiVersion: 'test', baseBath: '/yew-mobile' };
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<link rel="stylesheet" href="/yew-mobile/css/font-awesome.css"><link rel="stylesheet" href="/yew-mobile/css/pve.css">' +
+        '<link rel="stylesheet" href="/beta/mobile.css"><script>window.Proxmox=' + JSON.stringify(runtime).replace(/</g, '\\u003c') + '</script>' +
+        '<script defer src="/beta/config.js"></script><script defer src="/beta/makeover-common.js"></script>' +
+        '<script defer src="/beta/mobile.js"></script></head><body><script type="module">' +
+        'import init from "/yew-mobile/js/pve-yew-mobile-gui_bundle.js";' +
+        'await init(await fetch("/yew-mobile/js/pve-yew-mobile-gui_bg.wasm"));</script></body></html>';
+}
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.gif': 'image/gif' };
-function pageHtml(mode, readonly, user = 'preview@pam') {
+function pageHtml(mode, readonly, user = 'preview@pam', firstDesktop = false) {
     const styles = [
         ['/pve2/ext6/theme-crisp/resources/theme-crisp-all.css', ''],
         ['/pve2/ext6/crisp/resources/charts-all.css', ''], ['/pve2/fa/css/font-awesome.css', ''],
@@ -23,10 +35,11 @@ function pageHtml(mode, readonly, user = 'preview@pam') {
         scripts.map(url => '<script src="' + url + '"></script>').join('') +
         '<script src="/beta/config.js"></script>' +
         '<script>Ext.History.fieldid="x-history-field";Ext.onReady(function(){' +
-        'Ext.create("Ext.state.LocalStorageProvider").set("GuiCap",{dc:{"Sys.Audit":1,"Sys.Modify":' + (readonly ? 0 : 1) + '},nodes:{},vms:{},storage:{},access:{},sdn:{},mapping:{}});' +
+        (firstDesktop ? 'Ext.create("Ext.state.LocalStorageProvider").clear("GuiCap");' :
+            'Ext.create("Ext.state.LocalStorageProvider").set("GuiCap",{dc:{"Sys.Audit":1,"Sys.Modify":' + (readonly ? 0 : 1) + '},nodes:{},vms:{},storage:{},access:{},sdn:{},mapping:{}});') +
         'Ext.create("PVE.StdWorkspace");});</script>' +
-        '<script src="/beta/southland.js?v=beta"></script><script src="/beta/native-security.js?v=beta"></script><script src="/beta/login-passkeys.js?v=beta"></script><script src="/beta/makeover.js?v=beta"></script>' +
-        (mode === 'login' ? '' : '<script>Ext.onReady(function(){Ext.create("SLL.window.Makeover").show()});</script>') +
+        '<script src="/beta/makeover-common.js?v=beta"></script><script src="/beta/southland.js?v=beta"></script><script src="/beta/native-security.js?v=beta"></script><script src="/beta/login-passkeys.js?v=beta"></script><script src="/beta/makeover.js?v=beta"></script>' +
+        (mode === 'login' || firstDesktop ? '' : '<script>Ext.onReady(function(){Ext.create("SLL.window.Makeover").show()});</script>') +
         '</head><body><form id="history-form" class="x-hidden"><input type="hidden" id="x-history-field"></form></body></html>';
 }
 async function startFixture(options = {}) {
@@ -36,7 +49,8 @@ async function startFixture(options = {}) {
     config.appearance_mode = 'branded';
     if (options.config) config = { ...config, ...JSON.parse(JSON.stringify(options.config)) };
     const legacy = options.legacy === true;
-    if (legacy) { config.schema_version = 1; delete config.update_safe; delete config.fonts; delete config.appearance_mode; }
+    if (legacy) { config.schema_version = 1; delete config.update_safe; delete config.fonts; delete config.appearance_mode;
+        for (const key of ['mobile_branding', 'login_backdrop', 'login_logo', 'hide_subscription_notice']) delete config[key]; }
     let revision = 'offline-revision-1';
     const writes = [];
     const requests = [];
@@ -66,11 +80,15 @@ async function startFixture(options = {}) {
         if (url.pathname === '/' || url.pathname === '/login' || url.pathname === '/SLL-Customs') {
             const mode = url.pathname === '/login' ? 'login' : 'authenticated';
             const readonly = url.searchParams.get('readonly') === '1';
+            const ticket = url.searchParams.get('mobile') === '1'
+                ? 'PVE:' + fixtureUser + ':' + Math.floor(Date.now() / 1000).toString(16).toUpperCase() + '::Zml4dHVyZQ'
+                : 'PVE:' + fixtureUser + ':offline-fixture';
             res.writeHead(200, { 'Content-Type': 'text/html', 'Set-Cookie': [
-                'PVEAuthCookie=' + (mode === 'login' ? '' : encodeURIComponent('PVE:' + fixtureUser + ':offline-fixture')) + '; Path=/; SameSite=Lax',
+                'PVEAuthCookie=' + (mode === 'login' ? '' : encodeURIComponent(ticket)) + '; Path=/; SameSite=Lax',
                 'fixture-role=' + (readonly ? 'readonly' : 'admin') + '; Path=/; SameSite=Lax',
             ] });
-            res.end(pageHtml(mode, readonly, fixtureUser)); return;
+            res.end(url.searchParams.get('mobile') === '1' ? mobileHtml(mode, fixtureUser) :
+                pageHtml(mode, readonly, fixtureUser, url.searchParams.get('sll-customs') === '1')); return;
         }
         if (url.pathname === '/beta/config.js') {
             res.writeHead(200, { 'Content-Type': 'text/javascript' });
@@ -126,7 +144,7 @@ async function startFixture(options = {}) {
                     return send(result.data, result.status || 200);
                 } catch (_failure) { return send(null, 400); }
             }
-            if (endpoint === '/sll-customs/config') return send({ config, revision, font_selection: !legacy && options.fontSelection !== false, version: legacy ? '0.1.0' : '0.1-beta', can_modify: !String(req.headers.cookie).includes('fixture-role=readonly'), assets: {
+            if (endpoint === '/sll-customs/config') return send({ config, revision, appearance_tools: !!options.mobileTools, mobile_tools: !!options.mobileTools, font_selection: !legacy && options.fontSelection !== false, version: legacy ? '0.1.0' : '0.1-beta', can_modify: !String(req.headers.cookie).includes('fixture-role=readonly'), assets: {
                 logo: { width: 2048, height: 768, bytes: 1240433 }, favicon: { width: 1254, height: 1254, bytes: 791576 },
             } });
             if (endpoint === '/sll-customs/upload') {
@@ -168,7 +186,7 @@ async function startFixture(options = {}) {
                 config = JSON.parse(payload.config_json); revision = 'offline-revision-' + (writes.length + 1);
                 return send({ status: 'ok', revision });
             }
-            if (endpoint === '/access/domains') return send([{ realm: 'pam', type: 'pam', comment: 'Linux PAM standard authentication', default: 1 }]);
+            if (endpoint === '/access/domains') return send(options.domains || [{ realm: 'pam', type: 'pam', comment: 'Linux PAM standard authentication', default: 1 }]);
             if (endpoint === '/access/ticket') {
                 if (options.nativeTicket) return send(await options.nativeTicket({ body, headers: req.headers }));
                 return send({ username: fixtureUser, ticket: 'PVE:' + fixtureUser + ':offline-fixture', CSRFPreventionToken: 'offline-fixture', cap: { dc: { 'Sys.Audit': 1, 'Sys.Modify': 1 }, nodes: {}, vms: {}, storage: {}, access: {}, sdn: {}, mapping: {} } });
@@ -213,11 +231,14 @@ async function startFixture(options = {}) {
             return send([]);
         }
         const mappings = [
+            ['/yew-mobile/', '/usr/share/pve-yew-mobile-gui'],
             ['/beta/', root], ['/pve2/ext6/', '/usr/share/javascript/extjs'],
             ['/pve2/fa/', '/usr/share/fonts-font-awesome'], ['/pve2/font-logos/', '/usr/share/fonts-font-logos'],
             ['/pwt/', '/usr/share/javascript/proxmox-widget-toolkit'], ['/pve2/', '/usr/share/pve-manager'],
         ];
         const exact = { '/proxmoxlib.js': '/usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js', '/qrcode.min.js': '/usr/share/javascript/qrcodejs/qrcode.min.js',
+            '/pve2/images/sll-mobile-logo.png': path.join(root, 'assets/SLS_Proxmox.png'),
+            '/pve2/images/sll-mobile-icon.png': path.join(root, 'assets/SLS_Proxmox_Favicon.png'),
             '/pve2/css/sls-dm-sans.ttf': path.join(root, 'assets/fonts/dm-sans.ttf'),
             '/pve2/css/sls-oxanium.ttf': path.join(root, 'assets/fonts/oxanium.ttf'),
             '/pve2/images/SLS_Proxmox.png': path.join(root, 'assets/SLS_Proxmox.png'), '/pve2/images/SLS_Proxmox_Favicon.png': path.join(root, 'assets/SLS_Proxmox_Favicon.png') };
@@ -228,7 +249,7 @@ async function startFixture(options = {}) {
             break;
         }
         if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end('Fixture resource missing'); return; }
-        res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
+        res.writeHead(200, { 'Content-Type': path.extname(file) === '.wasm' ? 'application/wasm' : types[path.extname(file)] || 'application/octet-stream' });
         fs.createReadStream(file).pipe(res);
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

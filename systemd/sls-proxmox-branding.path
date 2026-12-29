@@ -3,6 +3,14 @@ Description=Watch Proxmox Makeover files for package replacements
 
 [Path]
 PathChanged=/usr/share/pve-manager/index.html.tpl
+PathChanged=/usr/share/pve-yew-mobile-gui/index.html.tpl
+PathChanged=/usr/share/pve-manager/css/sll-mobile.css
+PathChanged=/usr/share/pve-manager/css/sls-dm-sans.ttf
+PathChanged=/usr/share/pve-manager/css/sls-oxanium.ttf
+PathChanged=/usr/share/pve-manager/js/sll-mobile.js
+PathChanged=/usr/share/pve-manager/images/sll-mobile-logo.png
+PathChanged=/usr/share/pve-manager/images/sll-mobile-icon.png
+PathChanged=/usr/share/pve-manager/js/sll-makeover-common.js
 PathChanged=/usr/share/javascript/proxmox-widget-toolkit/images/proxmox_logo.svg
 PathChanged=/usr/share/pve-manager/images/proxmox_logo.png
 PathChanged=/usr/share/pve-manager/images/logo-128.png
@@ -14,6 +22,9 @@ PathChanged=/usr/share/pve-manager/js/sll-makeover-config.js
 PathChanged=/etc/sll-proxmox-makeover/config.json
 PathChanged=/usr/local/share/sls-proxmox-branding/makeover/makeover.css
 PathChanged=/usr/local/share/sls-proxmox-branding/makeover/makeover.js
+PathChanged=/usr/local/share/sls-proxmox-branding/makeover/mobile.css
+PathChanged=/usr/local/share/sls-proxmox-branding/makeover/mobile.js
+PathChanged=/usr/local/share/sls-proxmox-branding/makeover/makeover-common.js
 PathChanged=/usr/local/share/sls-proxmox-branding/makeover/native-security.js
 PathChanged=/usr/local/share/sls-proxmox-branding/makeover/login-passkeys.js
 Unit=sls-proxmox-branding.service

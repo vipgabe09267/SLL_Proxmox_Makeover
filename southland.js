@@ -1,7 +1,8 @@
 /* Southland Labs presentation layer. Native Proxmox authentication is unchanged. */
 (function () {
     // Ext JS callParent uses Function.caller; these overrides must remain non-strict.
-    if (new URLSearchParams(location.search).get('sls-branding') === 'off') {
+    // A cached older template can load this file without its shared dependency.
+    if (!window.SLLMakeover || !window.SLLMakeoverConfig || new URLSearchParams(location.search).get('sls-branding') === 'off') {
         document.getElementById('sls-base-theme')?.remove();
         document.getElementById('sls-branding-css')?.remove();
         document.documentElement.classList.remove('sls-brand');
@@ -12,13 +13,7 @@
     document.documentElement.classList.add(follow ? 'sls-follow' : 'sls-brand');
     if (!window.Ext || !window.PVE) return;
     const config = window.SLLMakeoverConfig || {};
-    const fontFamilies = Object.freeze({
-        default: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        system: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        'dm-sans': '"SLL DM Sans", sans-serif', oxanium: '"SLL Oxanium", sans-serif',
-        serif: 'Georgia, "Times New Roman", serif', monospace: 'ui-monospace, "DejaVu Sans Mono", monospace',
-    });
-    const font = name => Object.hasOwn(fontFamilies, name) ? fontFamilies[name] : fontFamilies.default;
+    const { fontFamilies, font, creditHtml } = window.SLLMakeover;
     document.documentElement.style.setProperty('--sls-dashboard-font', font(config.fonts?.dashboard));
     document.documentElement.style.setProperty('--sls-login-font', font(config.fonts?.login));
     document.documentElement.style.setProperty('--sls-login-heading-font', !config.fonts?.login || config.fonts.login === 'default' ? fontFamilies.serif : font(config.fonts.login));
@@ -85,6 +80,7 @@
         if (document.getElementById('sls-login-scene')) return;
         const scene = document.createElement('div');
         scene.id = 'sls-login-scene';
+        scene.dataset.backdrop = config.login_backdrop || 'glow';
         scene.setAttribute('aria-hidden', 'true');
         scene.innerHTML = '<div class="sls-scene-brand">' + encode(companyName) +
             '<span>' + encode(projectName) + '</span></div>' +
@@ -127,12 +123,13 @@
             this.ariaLabel = this.title;
             this.draggable = false;
             this.shadow = false;
-            this.bodyPadding = 28;
+            const compact = Ext.Element.getViewportHeight() <= 960;
+            this.bodyPadding = compact ? 18 : 28;
             form.layout = 'anchor';
             form.border = false;
             form.bodyPadding = 0;
             form.fieldDefaults = Object.assign({}, form.fieldDefaults, {
-                labelAlign: 'top', labelSeparator: '', anchor: '100%', margin: '0 0 14 0',
+                labelAlign: 'top', labelSeparator: '', anchor: '100%', margin: compact ? '0 0 8 0' : '0 0 14 0',
             });
             for (const field of form.items) {
                 field.labelAlign = 'top';
@@ -143,7 +140,7 @@
                 if (button.reference === 'saveunField') {
                     button.labelWidth = 158;
                     button.labelAlign = 'left';
-                    button.margin = '0 0 16 0';
+                    button.margin = compact ? '0 0 8 0' : '0 0 16 0';
                 } else if (button.reference === 'loginButton') {
                     button.height = 42;
                     button.cls = 'sls-login-button';
@@ -153,7 +150,7 @@
                 layout: { type: 'vbox', align: 'stretch' }, items: form.buttons }];
             delete form.buttons;
             items.unshift({ xtype: 'component', html:
-                '<div class="sls-login-intro">' +
+                '<div class="sls-login-intro" data-logo="' + encodeAttribute(config.login_logo || 'standard') + '">' +
                 (websiteUrl ? '<a href="' + encodeAttribute(websiteUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="' +
                 encodeAttribute(companyName) + ' website">' : '') +
                 '<img class="sls-login-logo" src="' + logoUrl + '" width="384" height="144" alt="' +
@@ -163,8 +160,7 @@
                 '<p>' + encode(config.login_subtitle || 'Sign in to manage your infrastructure.') + '</p></div>' });
             items.push({ xtype: 'component', html:
                 '<div class="sls-login-footer"><span class="fa fa-lock" aria-hidden="true"></span> ' +
-                encode(config.footer_text || companyName) + '<span class="sls-powered">Powered by ' +
-                encode(productLabel) + '</span></div>' });
+                encode(config.footer_text || companyName) + creditHtml + '</div>' });
             this.items = items;
             this.callParent(arguments);
             this.setScrollable('y');

@@ -42,11 +42,11 @@ main() {
     work_dir=$(mktemp -d /tmp/proxmox-makeover.XXXXXXXX)
     # Expand the generated private path now; the trap outlives main's locals.
     trap "rm -rf -- '$work_dir'" EXIT
-    local archive=proxmox-makeover-0.2-beta.tar.gz
-    local release=https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.2-beta
+    local archive=proxmox-makeover-0.3-beta.tar.gz
+    local release=https://github.com/vipgabe09267/SLL_Proxmox_Makeover/releases/download/v0.3-beta
     local -a fetch=(curl --fail --silent --show-error --location --proto '=https'
         --proto-redir '=https' --tlsv1.2 --retry 2 --connect-timeout 10 --max-time 180)
-    printf '%s\n' 'Downloading Proxmox Makeover 0.2-beta...'
+    printf '%s\n' 'Downloading Proxmox Makeover 0.3-beta...'
     "${fetch[@]}" --max-filesize 16777216 "$release/$archive" -o "$work_dir/$archive"
     "${fetch[@]}" --max-filesize 4096 "$release/SHA256SUMS" -o "$work_dir/SHA256SUMS"
     "${fetch[@]}" --max-filesize 128 "$release/SHA256SUMS.sig" -o "$work_dir/SHA256SUMS.sig"

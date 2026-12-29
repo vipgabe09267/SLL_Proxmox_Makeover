@@ -1,19 +1,33 @@
 /* Native Proxmox Makeover controls. Supports the installed 0.1.0 and beta APIs. */
 (function () {
-    if (!window.Ext || !window.Proxmox || !window.PVE) return;
+    if (!window.Ext || !window.Proxmox || !window.PVE || !window.SLLMakeover) return;
     const html = value => Ext.String.htmlEncode(String(value ?? '')).replace(/`/g, '&#96;');
     const copy = value => JSON.parse(JSON.stringify(value));
-    const defaults = { background: '#141716', surface: '#1b201e', raised: '#242b26', border: '#343c36',
-        accent: '#d5b98c', secondary: '#bac8ad', text: '#eeede6', muted: '#a5ada7' };
-    const fontFamilies = Object.freeze({
-        default: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        system: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-        'dm-sans': '"SLL DM Sans", sans-serif', oxanium: '"SLL Oxanium", sans-serif',
-        serif: 'Georgia, "Times New Roman", serif', monospace: 'ui-monospace, "DejaVu Sans Mono", monospace',
+    const { defaults, fontFamilies, fontPresets, font, readable, paletteVariables, presets, creditHtml } = window.SLLMakeover;
+    // PVE 9 passes Ext.emptyFn solely to display the post-login reminder. A
+    // real command (e.g. System Report) must still go through the native check.
+    if (window.SLLMakeoverConfig?.hide_subscription_notice === true &&
+        new URLSearchParams(location.search).get('sls-branding') !== 'off' &&
+        typeof Ext.emptyFn === 'function' && typeof Proxmox.Utils?.checked_command === 'function') {
+        const original = Proxmox.Utils.checked_command;
+        Proxmox.Utils.checked_command = function (command) {
+            if (command === Ext.emptyFn && arguments.length === 1) return;
+            return original.apply(this, arguments);
+        };
+    }
+    // A mobile session can open the desktop before its first capability refresh.
+    // PVE 9.3.1 reads caps.mapping in Datacenter but omits it from the empty
+    // GuiCap fallback. Keep the missing permissions empty until PVE supplies them.
+    const provider = Ext.ClassManager.get('PVE.StateProvider');
+    if (provider?.prototype.get) Ext.override(provider, {
+        get: function (name) {
+            const value = this.callParent(arguments);
+            if (name === 'GuiCap' && value && typeof value === 'object' && value.mapping == null) {
+                return { ...value, mapping: {} };
+            }
+            return value;
+        },
     });
-    const fontPresets = [['default', 'Default'], ['system', 'System sans'], ['dm-sans', 'DM Sans'],
-        ['oxanium', 'Oxanium'], ['serif', 'Georgia'], ['monospace', 'Monospace']];
-    const font = name => Object.hasOwn(fontFamilies, name) ? fontFamilies[name] : fontFamilies.default;
     function responseError(response) {
         try {
             const decoded = Ext.decode(response.responseText);
@@ -43,22 +57,6 @@
             reader.onload = () => resolve(String(reader.result).split(',')[1]);
             reader.readAsDataURL(file);
         });
-    }
-    function readable(foreground, background) {
-        const rgb = hex => hex.slice(1).match(/../g).map(x => parseInt(x, 16) / 255)
-            .map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
-        const lum = hex => rgb(hex).reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0);
-        const contrast = (a, b) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
-        return contrast(foreground, background) >= 4.5 ? foreground :
-            (contrast('#000000', background) >= contrast('#ffffff', background) ? '#000000' : '#ffffff');
-    }
-    function paletteVariables(colors) {
-        const c = { ...defaults, ...colors };
-        return { '--pm-bg': c.background, '--pm-surface': c.surface, '--pm-raised': c.raised,
-            '--pm-border': c.border, '--pm-accent': c.accent, '--pm-secondary': c.secondary,
-            '--pm-text': readable(c.text, c.surface), '--pm-muted': readable(c.muted, c.surface),
-            '--pm-on-bg': readable(c.text, c.background), '--pm-on-raised': readable(c.text, c.raised),
-            '--pm-on-accent': readable(c.background, c.accent) };
     }
     window.SLLMakeoverPalette = { readable, variables: paletteVariables };
 
@@ -296,12 +294,14 @@
         },
         preview: function (itemId, title, controls = true) {
             const me = this;
+            const views = [['login', 'Login'], ['dashboard', 'Dashboard'], ['mobile', 'Mobile']];
             return Ext.create('Ext.panel.Panel', { itemId, title, border: true, bodyPadding: 8,
                 cls: 'pm-native-preview-panel', scrollable: 'y', html: '<div class="pm-preview"></div>',
-                tbar: controls ? [
-                    { text: 'Preview login', ariaLabel: 'Preview login', handler: () => me.showPreview('login') },
-                    { text: 'Preview dashboard', ariaLabel: 'Preview dashboard', handler: () => me.showPreview('dashboard') },
-                ] : undefined,
+                tbar: controls ? views.map(([mode, text]) => ({
+                    text, ariaLabel: 'Preview ' + mode, itemId: 'preview-' + mode,
+                    enableToggle: true, allowDepress: false, pressed: me.previewMode === mode,
+                    handler: () => me.showPreview(mode),
+                })) : undefined,
                 listeners: { afterrender: () => me.renderPreviews() } });
         },
         buildControls: function () {
@@ -317,11 +317,16 @@
                 layout: 'anchor', fieldDefaults, defaults: { anchor: '100%' },
                 items: [
                     { xtype: 'fieldset', title: 'Brand', layout: 'anchor', defaults: { anchor: '100%' }, items: [
-                        me.field('company_name', 'Company name', 80),
                         ...(me.currentState.appearance_tools ? [{ xtype: 'combobox', fieldLabel: 'Appearance', name: 'appearance_mode',
                             editable: false, queryMode: 'local', forceSelection: true, readOnly: !me.canModify,
-                            store: [['native','Keep current Proxmox appearance'],['follow','Branding with native Proxmox theme'],['branded','Southland Labs palette']],
+                            store: [['native','Native Proxmox'],['follow','Branding with native theme'],['branded','Branding with custom colors']],
                             value: me.draft.appearance_mode, listeners: { change: (_field, value) => me.changeValue('appearance_mode', value) } },
+                        ] : []),
+                        ...(me.currentState.mobile_tools ? [{ xtype: 'checkbox', name: 'mobile_branding',
+                            boxLabel: 'Use this branding on the mobile web UI', checked: me.draft.mobile_branding,
+                            disabled: !me.canModify, listeners: { change: (_field, value) => me.changeValue('mobile_branding', value) } }] : []),
+                        me.field('company_name', 'Company name', 80),
+                        ...(me.currentState.appearance_tools ? [
                             { xtype: 'fieldset', title: 'Advanced branding', collapsible: true, collapsed: true, layout: 'anchor', defaults: {anchor:'100%'},
                               items: [me.field('project_name', 'Project name', 80), me.field('product_label', 'Product label', 80)] }] : []),
                         me.field('website_url', 'Company website', 512, { allowBlank: Boolean(me.currentState.appearance_tools), validator: value => (me.currentState.appearance_tools && !value) || /^https:\/\/[^\s]+$/i.test(value) || 'Use a complete HTTPS address.' }),
@@ -337,6 +342,19 @@
                         ...(!me.fontsSupported ? [{ xtype: 'component', cls: 'pm-native-note', html: 'Font selection requires the matching Makeover backend.' }] : []),
                     ] },
                     { xtype: 'fieldset', title: 'Colors', layout: 'anchor', defaults: { anchor: '100%' }, items: [
+                        ...(me.currentState.appearance_tools ? [{ xtype: 'container', cls: 'pm-palette-row', layout: 'column',
+                            items: Object.entries(presets).map(([text, colors]) => ({
+                                xtype: 'button', text, disabled: !me.canModify, ariaLabel: 'Use ' + text + ' palette',
+                                iconCls: 'fa fa-circle', listeners: { afterrender: button => {
+                                    button.getEl().down('.x-btn-icon-el')?.setStyle('color', colors.accent);
+                                } },
+                                handler: () => {
+                                    const form = appearance.getForm();
+                                    form.findField('appearance_mode').setValue('branded');
+                                    for (const [key, value] of Object.entries(colors)) form.findField('color_' + key).setValue(value);
+                                },
+                            })),
+                        }] : []),
                         ...Object.entries({ background: 'Background', surface: 'Panels', raised: 'Raised panels', border: 'Borders',
                             accent: 'Accent', secondary: 'Secondary', text: 'Text', muted: 'Muted text' }).map(([name, label]) => ({
                             xtype: 'fieldcontainer', fieldLabel: label, labelAlign: 'left', labelWidth: 90, layout: 'hbox',
@@ -394,8 +412,24 @@
                     { xtype: 'button', text: 'Set up passkey sign-in', ariaLabel: 'Set up passkey sign-in', iconCls: 'fa fa-key', margin: '0 0 10 0',
                         disabled: !window.SLLMakeoverLoginPasskeys?.openManager,
                         handler: () => window.SLLMakeoverLoginPasskeys?.openManager() },
+                    ...(typeof me.draft.hide_subscription_notice === 'boolean' ? [{
+                        xtype: 'checkbox', name: 'hide_subscription_notice',
+                        boxLabel: 'Hide the no-subscription reminder after sign-in',
+                        checked: me.draft.hide_subscription_notice, disabled: !me.canModify,
+                        listeners: { change: (_field, value) => me.changeValue('hide_subscription_notice', value) },
+                    }] : []),
                     me.field('login_heading', 'Welcome heading', 100), me.field('login_subtitle', 'Welcome message', 240),
                     me.field('login_eyebrow', 'Small label', 100), me.field('page_title', 'Browser tab title', 160), me.field('footer_text', 'Footer text', 120),
+                    ...(me.currentState.mobile_tools ? [
+                        { xtype: 'combobox', name: 'login_logo', fieldLabel: 'Login logo', editable: false, queryMode: 'local',
+                            forceSelection: true, readOnly: !me.canModify, value: me.draft.login_logo,
+                            store: [['standard','Standard'], ['compact','Compact'], ['hidden','Hidden']],
+                            listeners: { change: (_field, value) => me.changeValue('login_logo', value) } },
+                        { xtype: 'combobox', name: 'login_backdrop', fieldLabel: 'Background with custom colors', editable: false, queryMode: 'local',
+                            forceSelection: true, readOnly: !me.canModify, value: me.draft.login_backdrop,
+                            store: [['glow','Soft glow'], ['plain','Solid'], ['grid','Grid']],
+                            listeners: { change: (_field, value) => me.changeValue('login_backdrop', value) } },
+                    ] : []),
                     { xtype: 'component', cls: 'pm-native-note', html: 'Native Proxmox controls continue to handle passwords, realms, languages and two-factor authentication.' },
                     me.inlinePreview,
                 ], listeners: { activate: () => { me.previewMode = 'login'; me.renderPreviews(); } },
@@ -457,6 +491,9 @@
                 if (info.destroyed) return;
                 const last = health.last;
                 info.update('PVE ' + html(health.pve) + ' · Makeover ' + html(health.version) +
+                    (health.mobile ? '<br>Mobile web UI: ' + html(health.mobile) : '') +
+                    (health.external_notice_patch?.length ? '<br>A separate subscription reminder patch is installed on ' +
+                        html(health.external_notice_patch.join(' and ')) + '. Its changes are independent of Makeover.' : '') +
                     '<br>Installed appearance: ' + html(health.appearance) + ' · Protection ' + (this.original.update_safe ? 'on' : 'off') +
                     ' · File watcher: ' + html(health.watcher || 'unknown') + '<br>Last automatic check: ' + (last ? html(new Date(last.timestamp * 1000).toLocaleString()) +
                     ' (' + (last.success ? html(last.outcome || 'completed') : 'failed') + ')' : 'none recorded'));
@@ -509,6 +546,18 @@
                 draft[key] = c[key];
             }
             for (const key of ['appearance_mode','show_storage_panel']) draft[key] = c[key];
+            if (this.currentState.mobile_tools) {
+                if (Object.hasOwn(c, 'mobile_branding')) {
+                    if (typeof c.mobile_branding !== 'boolean') throw Error('Invalid mobile appearance.');
+                    draft.mobile_branding = c.mobile_branding;
+                }
+                for (const [key, choices] of Object.entries({ login_logo: ['standard', 'compact', 'hidden'], login_backdrop: ['glow', 'plain', 'grid'] })) {
+                    if (Object.hasOwn(c, key)) {
+                        if (!choices.includes(c[key])) throw Error('Invalid ' + key);
+                        draft[key] = c[key];
+                    }
+                }
+            }
             draft.colors = Object.fromEntries(Object.keys(defaults).map(k => [k,c.colors[k]]));
             draft.fonts = {login:c.fonts.login,dashboard:c.fonts.dashboard};
             try {
@@ -615,7 +664,8 @@
                 if (!panel?.rendered) continue;
                 const mode = panel === me.inlinePreview ? 'login' : me.previewMode;
                 panel.update('<div class="pm-preview">' + me.previewHtml(mode) + '</div>');
-                if (panel !== me.mobilePreview) panel.setTitle(mode === 'login' ? 'Login preview' : 'Dashboard preview');
+                if (panel !== me.mobilePreview) panel.setTitle({ login: 'Login preview', dashboard: 'Dashboard preview', mobile: 'Mobile login preview' }[mode]);
+                for (const view of ['login', 'dashboard', 'mobile']) panel.down('#preview-' + view)?.toggle(view === mode, true);
             }
             me.updatePreviewColors();
         },
@@ -642,19 +692,30 @@
             const version = encodeURIComponent(this.currentState.revision || 'preview');
             const logo = html(this.objectUrls.logo || '/pve2/images/SLS_Proxmox.png?v=' + version);
             const icon = html(this.objectUrls.favicon || '/pve2/images/SLS_Proxmox_Favicon.png?v=' + version);
-            if (c.appearance_mode === 'native') {
-                const title = mode === 'login' ? 'Proxmox VE Login' : 'Datacenter · Summary';
-                const contents = mode === 'login' ? '<p>Username</p><p>Password</p><p>Realm</p><strong>Login</strong>' +
-                    (this.passkeyAvailable ? '<p>Sign in with passkey</p>' : '') : '<p>Node · CPU usage · Memory</p><small>Sample data</small>';
-                return '<div class="pm-native-sample x-panel-body-default"><strong>' + title + '</strong>' + contents + '</div>';
+            const mobile = mode === 'mobile';
+            const sampleForm = '<div class="pm-sample-form"><span>User name</span><div>admin</div><span>Password</span><div>••••••••</div><span>Realm</span><div>' +
+                (mobile ? 'pam' : 'Linux PAM') + '</div></div><div class="pm-sample-submit">' +
+                (mobile ? 'Login' : 'Sign in with password') + '</div>' +
+                (this.passkeyAvailable ? (mobile ? '' : '<div class="pm-sample-or">or</div>') +
+                    '<div class="pm-sample-submit pm-sample-passkey">Sign in with passkey</div>' : '');
+            if (c.appearance_mode === 'native' || (mobile && !c.mobile_branding)) {
+                const note = mobile && !c.mobile_branding ? 'Mobile branding is off.' :
+                    'Choose a branded appearance or palette to preview your changes.';
+                const sample = mode === 'dashboard' ? '<strong>Datacenter · Summary</strong><p>Node · CPU usage · Memory</p><small>Sample data</small>' :
+                    '<strong>Proxmox VE Login</strong>' + sampleForm + creditHtml;
+                return '<div class="pm-native-sample x-panel-body-default' + (mobile ? ' pm-sample-phone' : '') + '">' +
+                    sample + '<p class="pm-sample-hint">' + note + '</p></div>';
             }
             const brand = '<img class="pm-sample-logo" src="' + logo + '" alt="' + html(c.company_name) + ' logo">';
             const browser = '<div class="pm-sample-browser"><img src="' + icon + '" alt="">' + html(c.page_title) + '</div>';
-            if (mode === 'login') return browser + '<div class="pm-sample-login"><div class="pm-sample-card">' + brand +
-                '<span class="pm-sample-eyebrow">' + html(c.project_name) + ' · ' + html(c.login_eyebrow) + '</span><h3>' + html(c.login_heading) + '</h3><p>' + html(c.login_subtitle) + '</p>' +
-                '<div class="pm-sample-form"><span>Username</span><div>admin</div><span>Password</span><div>••••••••</div><span>Realm</span><div>Linux PAM</div></div>' +
-                '<div class="pm-sample-submit">Sign in with password</div>' + (this.passkeyAvailable ? '<div style="text-align:center;margin-top:6px">or</div><div class="pm-sample-submit pm-sample-passkey">Sign in with passkey</div>' : '') +
-                '<footer>' + html(c.footer_text) + '<small>Powered by ' + html(c.product_label) + '</small></footer></div></div>';
+            const phone = '<div class="pm-sample-phone"><header><img src="' + icon + '" alt=""><span>' +
+                html(c.company_name) + '</span><i class="fa fa-bars" aria-hidden="true"></i></header>';
+            if (mode !== 'dashboard') return (mobile ? phone : browser) + '<div class="pm-sample-login" data-logo="' +
+                html(c.login_logo) + '" data-backdrop="' + html(c.appearance_mode === 'branded' ? c.login_backdrop : 'plain') +
+                '"><div class="pm-sample-card">' + brand +
+                '<span class="pm-sample-eyebrow">' + html(c.login_eyebrow) + '</span><h3>' + html(c.login_heading) + '</h3><p>' + html(c.login_subtitle) + '</p>' +
+                sampleForm +
+                '<footer>' + html(c.footer_text) + creditHtml + '</footer></div></div>' + (mobile ? '</div>' : '');
             return browser + '<div class="pm-sample-dashboard"><header>' + brand + '<span>' + html(c.company_name) + '</span></header>' +
                 '<div class="pm-sample-workspace"><nav><strong>Datacenter</strong><span>▾ node</span><span>▸ guest</span></nav><main><h3>Node Summary</h3><small>Sample data</small>' +
                 '<div class="pm-sample-stats"><div>CPU usage<strong>12%</strong><i></i></div><div>Memory<strong>36%</strong><i></i></div></div>' +
@@ -722,7 +783,14 @@
                 const warnings = Array.isArray(result?.warnings) ? result.warnings : [];
                 const notice = 'The appearance was saved. Reload to use the new version.' +
                     (warnings.length ? '<br><br><strong>Follow-up needed:</strong><br>' + warnings.map(value => html(value)).join('<br>') : '');
-                Ext.Msg.alert('Appearance applied', notice, () => { me.forceClose = true; location.assign('/'); });
+                Ext.Msg.alert('Appearance applied', notice, () => {
+                    const destination = new URL('/', location.origin);
+                    const previous = new URL(me.returnUrl, location.origin).searchParams;
+                    if (previous.get('mobile') === '0') destination.searchParams.set('mobile', '0');
+                    if (previous.get('login') === 'local') destination.searchParams.set('login', 'local');
+                    me.forceClose = true;
+                    location.assign(destination.href);
+                });
             } catch (error) {
                 if (!me.destroyed) Ext.Msg.alert('Changes not applied', error + '<br><br>Your preview is preserved. If another administrator changed the appearance, reopen Makeover to load the latest settings.');
             } finally {
@@ -739,6 +807,7 @@
         if (existing) { existing.toFront(); return; }
         Ext.create('SLL.window.Makeover').show();
     }
+    let requestedEditor = new URLSearchParams(location.search).get('sll-customs') === '1';
     function installButton(attempt) {
         const workspace = Ext.ComponentQuery.query('pveStdWorkspace')[0];
         const header = workspace?.down('[region=north]');
@@ -752,7 +821,16 @@
             });
         }
         header.down('#sllMakeoverButton')?.setHidden(false);
-        if (new URLSearchParams(location.search).get('sll-customs') === '1') Ext.defer(openMakeover, 100);
+        // On first desktop load the cached permissions may be empty or belong
+        // to an earlier session. Wait for PVE's authenticated response and
+        // consume this request once, including across later ticket renewals.
+        if (requestedEditor && workspace.loginData?.cap) {
+            requestedEditor = false;
+            const url = new URL(location.href);
+            url.searchParams.delete('sll-customs');
+            history.replaceState(history.state, '', url);
+            openMakeover();
+        }
     }
     const nativeWorkspace = Ext.ClassManager.get('PVE.Workspace');
     if (nativeWorkspace) Ext.override(nativeWorkspace, {

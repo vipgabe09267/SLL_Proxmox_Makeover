@@ -52,13 +52,24 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
+    def test_rollback_retains_notice_setting_for_newer_editor(self):
+        config = json.loads((REPO / 'config.json').read_text())
+        config['hide_subscription_notice'] = True
+        encoded = json.dumps(config).encode()
+        self.put(lifecycle.HELPER, 'appearance_mode mobile_branding login_logo login_backdrop')
+        lifecycle.restore_preferences(self.layout, {lifecycle.CONFIG: encoded}, 'Rollback')
+        del config['hide_subscription_notice']
+        self.assertEqual(self.layout.json(lifecycle.CONFIG), config)
+        saved, = self.layout.path(lifecycle.STATE).glob('retained/*/config-v03.json')
+        self.assertEqual(saved.read_bytes(), encoded)
+
     def test_fixture_install_real_helper_and_modes(self):
         self.invoke('--no-activate')
         template = self.layout.path('/usr/share/pve-manager/index.html.tpl').read_text()
         self.assertIn('BEGIN SOUTHLAND BRANDING', template)
         self.assertIn('current package', template)
         manifest = self.layout.json(lifecycle.MANIFEST)
-        self.assertEqual(manifest['version'], '0.2-beta')
+        self.assertEqual(manifest['version'], '0.3-beta')
         for name in ('/usr/local/libexec/sll-pveproxy', '/usr/local/libexec/sll-pvedaemon', '/usr/local/sbin/proxmox-makeover'):
             self.assertEqual(self.layout.path(name).stat().st_mode & 0o777, 0o755)
         self.assertEqual(self.layout.path(lifecycle.CONFIG).stat().st_mode & 0o777, 0o600)
@@ -114,7 +125,7 @@ class InstallerTests(unittest.TestCase):
         result = subprocess.run(['python3', str(source / 'tools/build-release.py')], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         import tarfile
-        with tarfile.open(source / 'dist/proxmox-makeover-0.2-beta.tar.gz') as archive:
+        with tarfile.open(source / 'dist/proxmox-makeover-0.3-beta.tar.gz') as archive:
             names = set(archive.getnames())
         self.assertEqual(names, {'proxmox-makeover/' + str(item.relative_to(release)) for item in release.rglob('*') if item.is_file()})
         self.assertFalse(any('private fixture material' in (release / name).read_text(errors='ignore') for name in ('.gitignore', 'README.md')))
@@ -163,6 +174,22 @@ class InstallerTests(unittest.TestCase):
         transaction = self.layout.json(latest['transaction'] + '/transaction.json')
         self.assertEqual(transaction['status'], 'rolled-back')
         self.assertFalse(self.layout.path(lifecycle.DROPINS[0]).exists())
+
+    def test_failed_activation_removes_new_mobile_overlay_before_legacy_recovery(self):
+        self.legacy_setup()
+        mobile = self.put('/usr/share/pve-yew-mobile-gui/index.html.tpl',
+                          '<head>\n<!-- pve-yew-mobile-gui_bundle.js pve-yew-mobile-gui_bg.wasm Proxmox = -->\n</head>\n')
+        original = mobile.read_bytes()
+        manager = self.layout.path('/usr/share/pve-manager/index.html.tpl')
+        before = manager.read_bytes()
+        with self.layout.locked(), patch.object(lifecycle, 'loaded_api_health', side_effect=RuntimeError('failed API load')):
+            with self.assertRaisesRegex(RuntimeError, 'failed API load'):
+                lifecycle.install(self.layout, REPO, activate=True)
+        self.assertEqual(mobile.read_bytes(), original)
+        self.assertEqual(manager.read_bytes(), before)
+        self.assertFalse(self.layout.path('/usr/share/pve-manager/js/sll-mobile.js').exists())
+        self.assertFalse(self.layout.path(lifecycle.MAINTENANCE).exists())
+        self.assertEqual(lifecycle.digest(self.layout.path(lifecycle.HELPER).read_bytes()), lifecycle.LEGACY_SCHEMA1_HELPER)
 
     def test_fresh_failed_install_removes_all_new_canonical_files(self):
         self.put('/usr/share/pve-manager/index.html.tpl', '<future unknown architecture>')
@@ -289,7 +316,7 @@ class InstallerTests(unittest.TestCase):
         connection = MagicMock()
         response = connection.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps({'data': {'version': '0.2-beta', 'primary_passkeys': True, 'supported': False, 'rp': None}}).encode()
+        response.read.return_value = json.dumps({'data': {'version': '0.3-beta', 'primary_passkeys': True, 'supported': False, 'rp': None}}).encode()
         with patch.object(lifecycle.http.client, 'HTTPSConnection', return_value=connection) as factory:
             result = lifecycle.loaded_api_health(self.layout)
         self.assertFalse(result['supported'])  # Missing RP config is not an unloaded module.
@@ -304,7 +331,7 @@ class InstallerTests(unittest.TestCase):
         connection = MagicMock()
         response = connection.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps({'data': {'version': '0.2-beta', 'primary_passkeys': True,
+        response.read.return_value = json.dumps({'data': {'version': '0.3-beta', 'primary_passkeys': True,
             'supported': False, 'rp': {'id': 'pve.example.test', 'name': 'Fixture', 'origin': 'https://pve.example.test'}}}).encode()
         with patch.object(lifecycle.http.client, 'HTTPSConnection', return_value=connection), patch.object(lifecycle.time, 'sleep'):
             with self.assertRaisesRegex(RuntimeError, 'health check failed'):
